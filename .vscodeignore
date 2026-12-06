@@ -12,3 +12,9 @@ RELEASING.md
 **/__pycache__/**
 **/*.pyc
 *.vsix
+.husky/**
+.lintstagedrc
+.prettierrc
+node_modules/**
+package-lock.json
+dist/**

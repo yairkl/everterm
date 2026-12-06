@@ -191,7 +191,7 @@
           "type": "boolean",
           "default": true,
           "scope": "machine-overridable",
-          "description": "Enable the editor\u2019s Bash shell integration script in new managed interactive terminals."
+          "description": "Enable the editor’s Bash shell integration script in new managed interactive terminals."
         },
         "nativeTmux.terminateOnClose": {
           "type": "boolean",
@@ -229,5 +229,18 @@
   "homepage": "https://github.com/yairkl/everterm#readme",
   "bugs": {
     "url": "https://github.com/yairkl/everterm/issues"
+  },
+  "scripts": {
+    "prepare": "husky",
+    "format:check": "prettier --check \"*.js\" \"*.json\" \"*.md\" \"test/**/*.{js,cjs,json,md}\" \".github/workflows/*.yml\"",
+    "check": "node --check extension.js && node --check sessions.js && python3 -m compileall -q vendor test",
+    "test": "node --test test/host-sessions.test.js && python3 test/reconnect-output.py && python3 test/reconnect-editor-env.py && python3 test/reconnect-vim.py && python3 test/reconnect-vim.py --resize",
+    "package": "vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "4.1.1",
+    "husky": "9.1.7",
+    "lint-staged": "17.7.0",
+    "prettier": "3.10.2"
   }
 }

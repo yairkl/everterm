@@ -1,1 +1,12 @@
-{"name":"native-ssh-regression","publisher":"test","version":"0.0.1","engines":{"vscode":"^1.90.0"},"extensionKind":["ui"],"main":"./extension.js"}
+{
+  "name": "native-ssh-regression",
+  "publisher": "test",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "extensionKind": [
+    "ui"
+  ],
+  "main": "./extension.js"
+}
