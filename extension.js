@@ -14,6 +14,7 @@ const {
 const { homedir } = require("node:os");
 const { basename, join } = require("node:path");
 const { sessionService, workspacePrefix } = require("./sessions");
+const { available, installCommand } = require("./runtime");
 
 const socket = "vscode-native-tmux-v1";
 const marker = "VSCODE_NATIVE_TMUX_SESSION";
@@ -36,6 +37,32 @@ async function activate(context) {
   const workspace = vscode.workspace.workspaceFile ?? folders?.[0]?.uri;
   if (!workspace) return;
 
+  const settings = () => vscode.workspace.getConfiguration("everterm");
+  const setting = (key, fallback) => {
+    const current = settings();
+    const scopes = current.inspect(key);
+    if (
+      scopes?.workspaceFolderValue !== undefined ||
+      scopes?.workspaceValue !== undefined ||
+      scopes?.globalValue !== undefined
+    )
+      return current.get(key, fallback);
+    // Read prior settings during upgrade without exposing a second namespace.
+    return vscode.workspace
+      .getConfiguration("nativeTmux")
+      .get(key, current.get(key, fallback));
+  };
+  const tmuxPath = () => settings().get("tmuxPath", "tmux").trim() || "tmux";
+  const pythonPath = () =>
+    settings().get("pythonPath", "python3").trim() || "python3";
+  const ensurePython = async () => {
+    if (!(await available(pythonPath(), ["--version"]))) {
+      throw Object.assign(
+        new Error("Python 3 is unavailable. Check everterm.pythonPath."),
+        { code: "EVERTERM_PYTHON" }
+      );
+    }
+  };
   const config = context.asAbsolutePath("tmux.conf");
   const lockDir = join(homedir(), ".vscode-native-tmux-v1");
   const service = sessionService(
@@ -44,7 +71,8 @@ async function activate(context) {
     config,
     vscode.workspace.workspaceFile ? undefined : folders?.[0]?.uri.fsPath,
     workspace.fsPath,
-    lockDir
+    lockDir,
+    tmuxPath
   );
   await mkdir(lockDir, { recursive: true, mode: 0o700 });
   const stat = await lstat(lockDir);
@@ -76,6 +104,55 @@ async function activate(context) {
     (typeof path === "string" &&
       path.endsWith("/vendor/automation-launcher.py"));
 
+  const setupDependencies = async () => {
+    const [hasPython, hasTmux] = await Promise.all([
+      available(pythonPath(), ["--version"]),
+      available(tmuxPath(), ["-V"]),
+    ]);
+    const missing = [
+      ...(hasPython ? [] : ["python3"]),
+      ...(hasTmux ? [] : ["tmux"]),
+    ];
+    if (!missing.length) {
+      void vscode.window.showInformationMessage(
+        "EverTerm found Python and tmux on this host."
+      );
+      return;
+    }
+    if (
+      (!hasPython && pythonPath() !== "python3") ||
+      (!hasTmux && tmuxPath() !== "tmux")
+    ) {
+      void vscode.window.showWarningMessage(
+        "A configured executable could not run. Check everterm.pythonPath and everterm.tmuxPath."
+      );
+      return;
+    }
+    const command = await installCommand(missing);
+    if (!command) {
+      void vscode.window.showWarningMessage(
+        "Install " +
+          missing.join(" and ") +
+          " with this host’s package manager, or specify their executable paths in EverTerm settings."
+      );
+      return;
+    }
+    const answer = await vscode.window.showInformationMessage(
+      "Open a setup terminal with the install command for " +
+        missing.join(" and ") +
+        "? Review it and press Enter to run it.",
+      "Open Setup Terminal"
+    );
+    if (answer === "Open Setup Terminal") {
+      const terminal = vscode.window.createTerminal({
+        name: "EverTerm Setup",
+        shellPath: "/bin/sh",
+        isTransient: true,
+      });
+      terminal.show();
+      terminal.sendText(command, false);
+    }
+  };
   const terminalPids = new Map();
   const knownSessions = new Map();
   const shutdownPids = new Set();
@@ -105,7 +182,7 @@ async function activate(context) {
     name: label({ name, label: displayName }),
     shellPath: "/usr/bin/env",
     shellArgs: [
-      "python3",
+      pythonPath(),
       context.asAbsolutePath("vendor/tmux-proxy.py"),
       name,
       "--socket",
@@ -113,6 +190,8 @@ async function activate(context) {
       "--lock",
       join(lockDir, name),
       "--reattach",
+      "--tmux-path",
+      tmuxPath(),
     ],
     env: { [marker]: name, TMUX: null, TMUX_PANE: null },
     isTransient: true,
@@ -121,9 +200,7 @@ async function activate(context) {
     const shell = process.env.SHELL;
     const kind = shell && basename(shell);
     if (!["bash", "zsh", "fish"].includes(kind)) return {};
-    const enabled = vscode.workspace
-      .getConfiguration("nativeTmux")
-      .get(kind + "ShellIntegration");
+    const enabled = setting(kind + "ShellIntegration", true);
     const editorEnabled = vscode.workspace
       .getConfiguration("terminal.integrated")
       .get("shellIntegration.enabled");
@@ -218,9 +295,9 @@ async function activate(context) {
     );
     return { shellArgs: [shell, "--rcfile", rc, "-i"] };
   };
-  const historyLimit = () =>
-    vscode.workspace.getConfiguration("nativeTmux").get("historyLimit", 10000);
+  const historyLimit = () => setting("historyLimit", 10000);
   const newOptions = async () => {
+    await ensurePython();
     const active = vscode.window.activeTextEditor?.document.uri;
     const folder =
       (active && vscode.workspace.getWorkspaceFolder(active)) ?? folders?.[0];
@@ -250,6 +327,10 @@ async function activate(context) {
         const sessions = (await service.list()).sort(
           (a, b) => a.created - b.created || a.order - b.order
         );
+        if (
+          sessions.some((session) => !session.attached && !terminalFor(session))
+        )
+          await ensurePython();
         const byName = new Map(
           sessions.map((session) => [session.name, session])
         );
@@ -302,8 +383,20 @@ async function activate(context) {
     });
     return restoreInFlight;
   };
-  const report = (error) =>
-    vscode.window.showErrorMessage("EverTerm: " + error.message);
+  const report = async (error) => {
+    if (error.code !== "ENOENT" && error.code !== "EVERTERM_PYTHON") {
+      return vscode.window.showErrorMessage("EverTerm: " + error.message);
+    }
+    const message =
+      error.code === "ENOENT"
+        ? "The tmux executable could not be found. Check everterm.tmuxPath."
+        : error.message;
+    const action = await vscode.window.showErrorMessage(
+      "EverTerm: " + message,
+      "Set Up Dependencies"
+    );
+    if (action === "Set Up Dependencies") await setupDependencies();
+  };
   const register = (id, handler) =>
     vscode.commands.registerCommand(id, async (...args) => {
       try {
@@ -323,7 +416,7 @@ async function activate(context) {
     Detached: "Detached",
   };
   let view;
-  view = vscode.window.createTreeView("nativeTmux.sessions", {
+  view = vscode.window.createTreeView("everterm.sessions", {
     treeDataProvider: {
       onDidChangeTreeData: changed.event,
       async getChildren() {
@@ -348,17 +441,17 @@ async function activate(context) {
           (session.created
             ? " · Created " + new Date(session.created).toLocaleString()
             : "");
-        item.contextValue = "nativeTmux" + location;
+        item.contextValue = "everterm" + location;
         item.iconPath = new vscode.ThemeIcon("terminal");
         item.command =
           location === "Elsewhere"
             ? {
-                command: "nativeTmux.takeOver",
+                command: "everterm.takeOver",
                 title: "Move Session Here",
                 arguments: [session],
               }
             : {
-                command: "nativeTmux.attach",
+                command: "everterm.attach",
                 title: "Open Session",
                 arguments: [session],
               };
@@ -378,6 +471,7 @@ async function activate(context) {
       local.show();
       return;
     }
+    await ensurePython();
     if (current.attached) {
       const answer = await vscode.window.showWarningMessage(
         "Move " + label(current) + " into this window?",
@@ -474,6 +568,7 @@ async function activate(context) {
     if (action === "Move Session Here") await moveHere(session);
     if (action === "Focus Terminal") localTab.show();
     if (action === "Open Session") {
+      await ensurePython();
       const current = (await service.list({ allWorkspaces: true })).find(
         (item) => item.name === session.name
       );
@@ -552,13 +647,16 @@ async function activate(context) {
   };
   const automationKey =
     "automationProfile." + (process.platform === "darwin" ? "osx" : "linux");
-  const backupKey = "nativeTmux.previousAutomationProfile";
+  const backupKey = "everterm.previousAutomationProfile";
   const terminalConfig = () =>
     vscode.workspace.getConfiguration("terminal.integrated");
   const enableDebug = async () => {
+    await ensurePython();
     const config = terminalConfig();
     const previous = config.inspect(automationKey)?.workspaceValue;
-    const backup = context.workspaceState.get(backupKey);
+    const backup =
+      context.workspaceState.get(backupKey) ??
+      context.workspaceState.get("nativeTmux.previousAutomationProfile");
     const alreadyManaged = isLauncher(previous?.args?.[1]);
     const previousShell = alreadyManaged ? previous.args[5] : previous?.path;
     // Workspace storage can be recreated on a new Remote SSH connection.
@@ -581,12 +679,14 @@ async function activate(context) {
       {
         path: "/usr/bin/env",
         args: [
-          "python3",
+          pythonPath(),
           stableLauncher,
           workspacePrefix(workspace.toString()),
           socket,
           lockDir,
           shell,
+          "--tmux-path",
+          tmuxPath(),
         ],
       },
       vscode.ConfigurationTarget.Workspace
@@ -596,7 +696,9 @@ async function activate(context) {
     );
   };
   const disableDebug = async () => {
-    const backup = context.workspaceState.get(backupKey);
+    const backup =
+      context.workspaceState.get(backupKey) ??
+      context.workspaceState.get("nativeTmux.previousAutomationProfile");
     const config = terminalConfig();
     const current = config.inspect(automationKey)?.workspaceValue;
     if (
@@ -611,6 +713,10 @@ async function activate(context) {
       );
     }
     await context.workspaceState.update(backupKey, undefined);
+    await context.workspaceState.update(
+      "nativeTmux.previousAutomationProfile",
+      undefined
+    );
   };
   const enableHostDebug = async () => {
     if (vscode.env.remoteName !== "ssh-remote") {
@@ -619,16 +725,19 @@ async function activate(context) {
       );
       return;
     }
+    await ensurePython();
     // The public configuration API has no target for Remote User settings.
     const profile = {
       path: "/usr/bin/env",
       args: [
-        "python3",
+        pythonPath(),
         stableLauncher,
         "folder:${workspaceFolder}",
         socket,
         lockDir,
         process.env.SHELL ?? "/bin/bash",
+        "--tmux-path",
+        tmuxPath(),
       ],
     };
     const setting = JSON.stringify(
@@ -687,7 +796,7 @@ async function activate(context) {
               return {
                 ...configuration,
                 consoleTitle: candidate,
-                nativeTmuxBaseTitle: title,
+                evertermBaseTitle: title,
               };
             }
           }
@@ -697,7 +806,7 @@ async function activate(context) {
         return {
           ...configuration,
           consoleTitle: title + " · " + randomUUID(),
-          nativeTmuxBaseTitle: title,
+          evertermBaseTitle: title,
         };
       },
     }
@@ -793,16 +902,16 @@ async function activate(context) {
     debugTerminals,
     debugTracker,
     vscode.debug.onDidTerminateDebugSession((session) => {
-      const { consoleTitle, nativeTmuxBaseTitle } = session.configuration;
+      const { consoleTitle, evertermBaseTitle } = session.configuration;
       if (
         session.type === "debugpy" &&
         typeof consoleTitle === "string" &&
-        typeof nativeTmuxBaseTitle === "string" &&
+        typeof evertermBaseTitle === "string" &&
         vscode.window.terminals.some(
           (terminal) => terminal.name === consoleTitle
         )
       ) {
-        idleDebugTitles.set(consoleTitle, nativeTmuxBaseTitle);
+        idleDebugTitles.set(consoleTitle, evertermBaseTitle);
       }
     }),
     { dispose: () => clearInterval(poll) },
@@ -842,12 +951,12 @@ async function activate(context) {
       if (
         terminal.exitStatus?.reason === vscode.TerminalExitReason.User &&
         (name || pid) &&
-        vscode.workspace.getConfiguration("nativeTmux").get("terminateOnClose")
+        setting("terminateOnClose", true)
       ) {
         void terminateClosedTerminal(name, pid).catch(report).finally(refresh);
       }
     }),
-    vscode.window.registerTerminalProfileProvider("nativeTmux", {
+    vscode.window.registerTerminalProfileProvider("everterm", {
       async provideTerminalProfile(token) {
         if (token?.isCancellationRequested) return;
         const terminalOptions = await newOptions();
@@ -859,11 +968,13 @@ async function activate(context) {
         return new vscode.TerminalProfile(terminalOptions);
       },
     }),
-    register("nativeTmux.new", async () =>
+    register("everterm.setupDependencies", setupDependencies),
+    register("everterm.new", async () =>
       vscode.window.createTerminal(await newOptions()).show()
     ),
-    register("nativeTmux.restore", restore),
-    register("nativeTmux.split", async () => {
+    register("everterm.restore", restore),
+    register("everterm.split", async () => {
+      await ensurePython();
       const active = vscode.window.activeTerminal;
       const parent =
         active &&
@@ -887,14 +998,15 @@ async function activate(context) {
         : undefined;
       vscode.window.createTerminal({ ...options(name), location }).show();
     }),
-    register("nativeTmux.enableDebug", enableDebug),
-    register("nativeTmux.enableHostDebug", enableHostDebug),
-    register("nativeTmux.disableDebug", disableDebug),
-    register("nativeTmux.refresh", refresh),
-    register("nativeTmux.manageHost", manageHost),
-    register("nativeTmux.cleanHost", cleanHost),
-    register("nativeTmux.takeOver", moveHere),
-    register("nativeTmux.attach", async (item) => {
+    register("everterm.enableDebug", enableDebug),
+    register("everterm.enableHostDebug", enableHostDebug),
+    register("everterm.disableDebug", disableDebug),
+    register("everterm.refresh", refresh),
+    register("everterm.manageHost", manageHost),
+    register("everterm.cleanHost", cleanHost),
+    register("everterm.takeOver", moveHere),
+    register("everterm.attach", async (item) => {
+      await ensurePython();
       if (!item) return;
       const session = (await service.list()).find(
         (entry) => entry.name === item.name
@@ -916,7 +1028,7 @@ async function activate(context) {
           "This tmux session is attached elsewhere."
         );
     }),
-    register("nativeTmux.saveTabName", async () => {
+    register("everterm.saveTabName", async () => {
       const terminal = vscode.window.activeTerminal;
       const name = terminal?.creationOptions.env?.[marker];
       if (!name) {
@@ -928,7 +1040,7 @@ async function activate(context) {
       await service.rename(name, terminal.name.trim());
       refresh();
     }),
-    register("nativeTmux.rename", async (item) => {
+    register("everterm.rename", async (item) => {
       const session = (await service.list()).find(
         (entry) => entry.name === item?.name
       );
@@ -950,10 +1062,10 @@ async function activate(context) {
       await service.rename(session.name, value.trim());
       refresh();
     }),
-    register("nativeTmux.detach", (item) => {
+    register("everterm.detach", (item) => {
       if (item) terminalFor(item)?.dispose();
     }),
-    register("nativeTmux.stop", async (item) => {
+    register("everterm.stop", async (item) => {
       const list = await service.list();
       const choice = item
         ? list.find((session) => session.name === item.name)
@@ -996,8 +1108,7 @@ async function activate(context) {
     void trackPid(terminal).then(refresh, refresh);
 
   // Startup restore is independent of the editor's terminal persistence.
-  if (vscode.workspace.getConfiguration("nativeTmux").get("autoRestore", true))
-    void restore().catch(report);
+  if (setting("autoRestore", true)) void restore().catch(report);
 }
 
 async function deactivate() {

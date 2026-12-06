@@ -5,6 +5,7 @@ from pathlib import Path
 import pty
 import re
 import select
+import shutil
 import subprocess
 import tempfile
 import time
@@ -36,6 +37,8 @@ def run():
          "/bin/bash", "--norc", "--noprofile")
     original_pid = tmux("display-message", "-p", "-t", PANE, "#{pane_pid}")
     with tempfile.TemporaryDirectory() as directory:
+        executable = Path(directory) / "custom tmux"
+        executable.symlink_to(shutil.which("tmux"))
         command = (
             "for i in {1..220}; do printf 'native-line-%04d\\n' \"$i\"; "
             "sleep 0.012; done"
@@ -48,7 +51,7 @@ def run():
                 client = subprocess.Popen(
                     ["python3", str(ROOT / "vendor" / "tmux-proxy.py"),
                      "test", "--socket", SOCKET, "--lock", str(Path(directory) / "lease"),
-                     "--reattach"],
+                     "--reattach", "--tmux-path", str(executable)],
                     stdin=slave, stdout=slave, stderr=slave,
                 )
                 os.close(slave)

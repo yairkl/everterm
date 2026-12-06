@@ -36,7 +36,7 @@ exports.run = async () => {
   try {
     assert.equal(vscode.env.remoteName, "ssh-remote");
     if (!fs.existsSync(state)) {
-      await vscode.commands.executeCommand("nativeTmux.new");
+      await vscode.commands.executeCommand("everterm.new");
       const terminal = await wait(
         () =>
           vscode.window.terminals.find((t) => t.creationOptions.env?.[marker]),

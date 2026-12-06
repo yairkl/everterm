@@ -42,12 +42,10 @@ exports.run = async () => {
     const file = path.join(folder.uri.fsPath, "breakpoint.debug-start");
     await wait(
       async () =>
-        (await vscode.commands.getCommands()).includes(
-          "nativeTmux.enableDebug"
-        ),
+        (await vscode.commands.getCommands()).includes("everterm.enableDebug"),
       "remote command"
     );
-    void vscode.commands.executeCommand("nativeTmux.enableDebug");
+    void vscode.commands.executeCommand("everterm.enableDebug");
     await wait(
       () =>
         vscode.workspace

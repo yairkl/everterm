@@ -58,7 +58,7 @@ async function debugCheck(folder) {
     terminated.add(s.id)
   );
   try {
-    void vscode.commands.executeCommand("nativeTmux.enableDebug");
+    void vscode.commands.executeCommand("everterm.enableDebug");
     await wait(
       () =>
         vscode.workspace
@@ -135,13 +135,13 @@ exports.run = async () => {
     assert.equal(folder.uri.scheme, "vscode-remote");
     await wait(
       async () =>
-        (await vscode.commands.getCommands()).includes("nativeTmux.new"),
+        (await vscode.commands.getCommands()).includes("everterm.new"),
       "remote EverTerm command"
     );
     log("REMOTE window " + vscode.env.remoteName + " " + folder.uri.scheme);
     const before = path.join(trial, "before.json");
     if (!fs.existsSync(before)) {
-      await vscode.commands.executeCommand("nativeTmux.new");
+      await vscode.commands.executeCommand("everterm.new");
       const term = await wait(() => tabs()[0], "remote terminal");
       const id = term.creationOptions.env[marker];
       await wait(
@@ -172,7 +172,7 @@ exports.run = async () => {
     }
     const { id, pid, tick } = JSON.parse(fs.readFileSync(before));
     if (!tabs().some((t) => t.creationOptions.env[marker] === id)) {
-      await vscode.commands.executeCommand("nativeTmux.takeOver", { name: id });
+      await vscode.commands.executeCommand("everterm.takeOver", { name: id });
     }
     const restored = await wait(
       () => tabs().find((t) => t.creationOptions.env[marker] === id),

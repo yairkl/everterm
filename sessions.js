@@ -30,7 +30,8 @@ function sessionService(
   config,
   folderIdentity,
   workspaceLabel,
-  lockDir
+  lockDir,
+  tmuxPath = () => "tmux"
 ) {
   const prefix = workspacePrefix(identity);
   const prefixes = folderIdentity
@@ -42,7 +43,7 @@ function sessionService(
     );
   const args = ["-L", socket];
   const run = (...command) =>
-    exec("tmux", [...args, ...command], {
+    exec(tmuxPath(), [...args, ...command], {
       timeout: 5000,
       env: { ...process.env, LC_ALL: "C" },
     });

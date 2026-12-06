@@ -1,8 +1,13 @@
 # Changelog
 
+## 0.7.0
+
+- Renamed settings and commands to use the `everterm` namespace.
+- Added host-specific executable paths for Python 3 and tmux and a dependency setup command.
+
 ## 0.6.0
 
-- Renamed Native tmux Terminals to EverTerm for Marketplace distribution.
+- Renamed the preview extension to EverTerm for Marketplace distribution.
 - Preserved the existing session socket, storage, settings keys, and command IDs. See the migration steps in the README.
 - Added Marketplace metadata, an extension icon, and installation, support, and release documentation.
 

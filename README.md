@@ -5,7 +5,7 @@
 ## Get started
 
 1. Download the VSIX from [GitHub Releases](https://github.com/yairkl/everterm/releases) and choose **Extensions: Install from VSIX…** in the VS Code window where you work. For Remote SSH, install it on the SSH host from the Extensions view.
-2. Make sure the workspace host has `tmux` and Python 3 available. Check with `tmux -V` and `python3 --version`.
+2. Run **EverTerm: Set Up Dependencies** to check for tmux and Python 3 on the workspace host. If either is missing and a supported package manager is available, EverTerm can open a shell with the install command ready for you to review and run.
 3. Open a folder or workspace and run **EverTerm: New Terminal**. To use it for every new terminal, run **Terminal: Select Default Profile** and choose **EverTerm**.
 
 The extension runs on the workspace host. The main workflow was tested with VS Code 1.147.0 and a Linux Remote SSH host, including real Microsoft debugpy. EverTerm also runs on macOS workspace hosts, with more limited test coverage. For a Windows client, connect to a supported Unix host.
@@ -34,22 +34,24 @@ To configure a Linux SSH host for single-folder workspaces, run **EverTerm: Enab
 
 ## Settings
 
-The settings keep their original `nativeTmux` prefix for compatibility.
+Set executable paths in User Settings for local workspaces or Remote Settings for the SSH host. Use a name available on that host’s PATH or an absolute path. If you change either path, rerun the debug terminal setup command for any automation profiles you enabled.
 
-| Setting                           | Default | Effect                                                                                                                       |
-| --------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `nativeTmux.autoRestore`          | `true`  | Reopen surviving sessions when the workspace opens.                                                                          |
-| `nativeTmux.historyLimit`         | `10000` | History rows retained by new interactive sessions, from 0 to 100,000.                                                        |
-| `nativeTmux.terminateOnClose`     | `true`  | End idle sessions on explicit tab close and ask about sessions with possible running work. Set to `false` to detach instead. |
-| `nativeTmux.bashShellIntegration` | `true`  | Enable editor shell integration in new managed Bash shells.                                                                  |
-| `nativeTmux.zshShellIntegration`  | `true`  | Enable editor shell integration in new managed Zsh shells.                                                                   |
-| `nativeTmux.fishShellIntegration` | `true`  | Enable editor shell integration in new managed Fish shells.                                                                  |
+| Setting                         | Default   | Effect                                                                                                                       |
+| ------------------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `everterm.pythonPath`           | `python3` | Python 3 executable on the workspace host.                                                                                   |
+| `everterm.tmuxPath`             | `tmux`    | tmux executable on the workspace host.                                                                                       |
+| `everterm.autoRestore`          | `true`    | Reopen surviving sessions when the workspace opens.                                                                          |
+| `everterm.historyLimit`         | `10000`   | History rows retained by new interactive sessions, from 0 to 100,000.                                                        |
+| `everterm.terminateOnClose`     | `true`    | End idle sessions on explicit tab close and ask about sessions with possible running work. Set to `false` to detach instead. |
+| `everterm.bashShellIntegration` | `true`    | Enable editor shell integration in new managed Bash shells.                                                                  |
+| `everterm.zshShellIntegration`  | `true`    | Enable editor shell integration in new managed Zsh shells.                                                                   |
+| `everterm.fishShellIntegration` | `true`    | Enable editor shell integration in new managed Fish shells.                                                                  |
 
 Shell integration uses the editor’s scripts and respects its global toggle. Bash reloads editor connection and Git askpass variables at the next prompt after reconnecting. Press Enter at an existing prompt before using those tools. Existing shells retain their startup configuration.
 
-## Upgrade from Native tmux Terminals
+## Upgrade from earlier versions
 
-EverTerm has a new extension ID. In each environment where the preview is installed, disable the old extension before enabling EverTerm. Both versions use the same managed tmux socket and session storage. Existing sessions can be reopened, and the existing `nativeTmux.*` settings still apply. Reselect **EverTerm** as the default terminal profile if you previously selected **Native tmux**. Workspace and host debug profiles generated by recent previews use the same stable launcher path. If a profile still points to the old extension’s versioned folder, rerun its Enable command.
+Disable any preview installed under a previous extension ID. EverTerm can reopen sessions created by those versions. Move your preferences and custom keybindings to the `everterm.*` settings and command IDs. Reselect **EverTerm** as your default terminal profile and rerun debug terminal setup if your automation profile points to a versioned extension folder.
 
 ## Privacy and attribution
 

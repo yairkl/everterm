@@ -29,7 +29,8 @@ import fcntl
 
 parser = argparse.ArgumentParser(description="tmux control mode proxy")
 parser.add_argument("session", help="tmux session name")
-parser.add_argument("--socket", default="persisterm", help="tmux socket name")
+parser.add_argument("--socket", default="vscode-native-tmux-v1", help="tmux socket name")
+parser.add_argument("--tmux-path", default="tmux", help="tmux executable")
 parser.add_argument("--config", default="", help="tmux config file path")
 parser.add_argument("--reattach", action="store_true", help="replay scrollback history first")
 parser.add_argument("--lock", required=True)
@@ -39,7 +40,7 @@ args = parser.parse_args()
 # ── Helpers ─────────────────────────────────────────────────────────
 
 def tmux_base_cmd():
-    cmd = ["tmux"]
+    cmd = [args.tmux_path]
     if args.config:
         cmd += ["-f", args.config]
     cmd += ["-L", args.socket]

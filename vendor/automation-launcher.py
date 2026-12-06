@@ -17,6 +17,7 @@ def main():
     parser.add_argument("socket")
     parser.add_argument("lock_dir")
     parser.add_argument("shell")
+    parser.add_argument("--tmux-path", default="tmux")
     args, shell_args = parser.parse_known_args()
 
     if shell_args or not sys.stdin.isatty():
@@ -38,7 +39,7 @@ def main():
     env.pop("TMUX", None)
     env.pop("TMUX_PANE", None)
     subprocess.run(
-        ["tmux", "-L", args.socket, "-f", str(directory.parent / "tmux.conf"),
+        [args.tmux_path, "-L", args.socket, "-f", str(directory.parent / "tmux.conf"),
          "new-session", "-d", "-s", session, "-c", os.getcwd(),
          "-e", "SHELL=" + args.shell,
          "-e", "NATIVE_TMUX_WORKSPACE_LABEL=" + workspace_label, args.shell],
@@ -46,7 +47,7 @@ def main():
         check=True,
     )
     subprocess.run(
-        ["tmux", "-L", args.socket, "set-option", "-t", session + ":",
+        [args.tmux_path, "-L", args.socket, "set-option", "-t", session + ":",
          "@native_tmux_editor_pid", str(os.getpid())],
         env=env,
         check=True,
@@ -54,7 +55,7 @@ def main():
     os.execve(sys.executable, [
         sys.executable, str(directory / "tmux-proxy.py"), session,
         "--socket", args.socket, "--lock", str(Path(args.lock_dir) / session),
-        "--reattach", "--debug-terminal",
+        "--reattach", "--debug-terminal", "--tmux-path", args.tmux_path,
     ], env)
 
 
