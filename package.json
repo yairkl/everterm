@@ -1,0 +1,233 @@
+{
+  "name": "everterm",
+  "displayName": "EverTerm",
+  "description": "Persistent terminals for VS Code and Remote SSH. Reopen running shells, recover scrollback, and manage tmux sessions without leaving the editor.",
+  "version": "0.6.0",
+  "publisher": "yairkl",
+  "license": "SEE LICENSE IN LICENSE",
+  "icon": "media/everterm.png",
+  "categories": [
+    "Other",
+    "Debuggers"
+  ],
+  "keywords": [
+    "tmux",
+    "persistent terminal",
+    "remote ssh",
+    "terminal",
+    "shell",
+    "debugpy"
+  ],
+  "galleryBanner": {
+    "color": "#142334",
+    "theme": "dark"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yairkl/everterm.git"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "extensionKind": [
+    "workspace"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished",
+    "onDebugResolve:debugpy",
+    "onTerminalProfile:nativeTmux"
+  ],
+  "contributes": {
+    "terminal": {
+      "profiles": [
+        {
+          "id": "nativeTmux",
+          "title": "EverTerm"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "nativeTmux.new",
+        "title": "EverTerm: New Terminal",
+        "icon": "$(add)"
+      },
+      {
+        "command": "nativeTmux.restore",
+        "title": "EverTerm: Restore Workspace Terminals"
+      },
+      {
+        "command": "nativeTmux.stop",
+        "title": "EverTerm: Terminate Session"
+      },
+      {
+        "command": "nativeTmux.refresh",
+        "title": "EverTerm: Refresh Sessions",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "nativeTmux.attach",
+        "title": "EverTerm: Open Session",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "nativeTmux.detach",
+        "title": "EverTerm: Detach Session",
+        "icon": "$(debug-disconnect)"
+      },
+      {
+        "command": "nativeTmux.rename",
+        "title": "EverTerm: Rename Session"
+      },
+      {
+        "command": "nativeTmux.saveTabName",
+        "title": "EverTerm: Save Terminal Tab Name as Session Name"
+      },
+      {
+        "command": "nativeTmux.enableDebug",
+        "title": "EverTerm: Enable Debug Terminals in Workspace"
+      },
+      {
+        "command": "nativeTmux.disableDebug",
+        "title": "EverTerm: Restore Previous Automation Profile"
+      },
+      {
+        "command": "nativeTmux.enableHostDebug",
+        "title": "EverTerm: Enable Debug Terminals on This Host"
+      },
+      {
+        "command": "nativeTmux.manageHost",
+        "title": "EverTerm: Manage Host Sessions",
+        "icon": "$(list-tree)"
+      },
+      {
+        "command": "nativeTmux.split",
+        "title": "EverTerm: Split Active Terminal"
+      },
+      {
+        "command": "nativeTmux.cleanHost",
+        "title": "EverTerm: Clean Up Detached Sessions"
+      },
+      {
+        "command": "nativeTmux.takeOver",
+        "title": "EverTerm: Move Session Here"
+      }
+    ],
+    "views": {
+      "explorer": [
+        {
+          "id": "nativeTmux.sessions",
+          "name": "EverTerm Sessions"
+        }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "nativeTmux.new",
+          "when": "view == nativeTmux.sessions",
+          "group": "navigation"
+        },
+        {
+          "command": "nativeTmux.refresh",
+          "when": "view == nativeTmux.sessions",
+          "group": "navigation"
+        },
+        {
+          "command": "nativeTmux.manageHost",
+          "when": "view == nativeTmux.sessions"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "nativeTmux.attach",
+          "when": "view == nativeTmux.sessions && viewItem != nativeTmuxElsewhere",
+          "group": "inline"
+        },
+        {
+          "command": "nativeTmux.detach",
+          "when": "view == nativeTmux.sessions && viewItem == nativeTmuxHere",
+          "group": "1_session"
+        },
+        {
+          "command": "nativeTmux.stop",
+          "when": "view == nativeTmux.sessions",
+          "group": "2_cleanup"
+        },
+        {
+          "command": "nativeTmux.rename",
+          "when": "view == nativeTmux.sessions",
+          "group": "1_session"
+        },
+        {
+          "command": "nativeTmux.takeOver",
+          "when": "view == nativeTmux.sessions && viewItem == nativeTmuxElsewhere"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "nativeTmux.attach",
+          "when": "false"
+        },
+        {
+          "command": "nativeTmux.detach",
+          "when": "false"
+        },
+        {
+          "command": "nativeTmux.rename",
+          "when": "false"
+        },
+        {
+          "command": "nativeTmux.takeOver",
+          "when": "false"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "EverTerm",
+      "properties": {
+        "nativeTmux.bashShellIntegration": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine-overridable",
+          "description": "Enable the editor\u2019s Bash shell integration script in new managed interactive terminals."
+        },
+        "nativeTmux.terminateOnClose": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine-overridable",
+          "description": "Terminate idle managed sessions when their terminal tabs are explicitly closed. Ask before terminating a session that may have running work."
+        },
+        "nativeTmux.autoRestore": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically reopen managed sessions when opening a workspace."
+        },
+        "nativeTmux.historyLimit": {
+          "type": "integer",
+          "default": 10000,
+          "minimum": 0,
+          "maximum": 100000,
+          "description": "Number of tmux history rows retained by newly created interactive terminals."
+        },
+        "nativeTmux.zshShellIntegration": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine-overridable",
+          "description": "Enable editor command tracking in new managed Zsh terminals."
+        },
+        "nativeTmux.fishShellIntegration": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine-overridable",
+          "description": "Enable editor command tracking in new managed Fish terminals."
+        }
+      }
+    }
+  },
+  "homepage": "https://github.com/yairkl/everterm#readme",
+  "bugs": {
+    "url": "https://github.com/yairkl/everterm/issues"
+  }
+}

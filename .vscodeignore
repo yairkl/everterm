@@ -1,0 +1,14 @@
+.git/**
+.github/**
+.gitignore
+.vscode/**
+.vscodeignore
+test/**
+DESIGN-NATIVE-TERMINAL.md
+INTEGRATION-REVIEW.md
+PLAN.md
+RESEARCH.md
+RELEASING.md
+**/__pycache__/**
+**/*.pyc
+*.vsix

@@ -1,0 +1,9 @@
+EverTerm distribution notice
+
+Copyright (c) 2026 the EverTerm authors. All rights reserved for the
+original EverTerm code and assets. This notice does not change the
+license of any third-party component.
+
+The terminal bridge includes code adapted from Persisterm,
+Copyright (c) 2026 Michael Holman, under the MIT License. Its license
+and copyright notice are included in vendor/Persisterm-LICENSE.

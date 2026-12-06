@@ -1,0 +1,630 @@
+'use strict';
+
+const vscode = require('vscode');
+const { randomUUID } = require('node:crypto');
+const { access, mkdir, lstat, readFile, rename, rm, writeFile } = require('node:fs/promises');
+const { homedir } = require('node:os');
+const { basename, join } = require('node:path');
+const { sessionService, workspacePrefix } = require('./sessions');
+
+const socket = 'vscode-native-tmux-v1';
+const marker = 'VSCODE_NATIVE_TMUX_SESSION';
+
+async function atomicWrite(path, content) {
+  const temporary = path + '.' + randomUUID();
+  try {
+    await writeFile(temporary, content, { mode: 0o600, flag: 'wx' });
+    await rename(temporary, path);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
+let detachOnExit;
+
+async function activate(context) {
+  if (process.platform !== 'linux' && process.platform !== 'darwin') return;
+  const folders = vscode.workspace.workspaceFolders;
+  const workspace = vscode.workspace.workspaceFile ?? folders?.[0]?.uri;
+  if (!workspace) return;
+
+  const config = context.asAbsolutePath('tmux.conf');
+  const lockDir = join(homedir(), '.vscode-native-tmux-v1');
+  const service = sessionService(workspace.toString(), socket, config,
+    vscode.workspace.workspaceFile ? undefined : folders?.[0]?.uri.fsPath, workspace.fsPath, lockDir);
+  await mkdir(lockDir, { recursive: true, mode: 0o700 });
+  const stat = await lstat(lockDir);
+  if (!stat.isDirectory() || stat.uid !== process.getuid() || (stat.mode & 0o077)) {
+    throw new Error('EverTerm requires a private session lock directory.');
+  }
+
+  const stableLauncher = join(lockDir, 'automation-launcher.py');
+  await atomicWrite(stableLauncher, [
+    'import os, sys',
+    'from pathlib import Path',
+    'launcher = Path(__file__).with_name("launcher-path").read_text(encoding="utf-8")',
+    'os.execv(sys.executable, [sys.executable, launcher, *sys.argv[1:]])',
+    ''
+  ].join('\n'));
+  await atomicWrite(join(lockDir, 'launcher-path'), context.asAbsolutePath('vendor/automation-launcher.py'));
+  const isLauncher = path => path === stableLauncher
+    || (typeof path === 'string' && path.endsWith('/vendor/automation-launcher.py'));
+
+  const terminalPids = new Map();
+  const knownSessions = new Map();
+  const shutdownPids = new Set();
+  detachOnExit = () => service.detachOwnedClients(new Set([...terminalPids.values(), ...shutdownPids]));
+  const trackPid = async terminal => {
+    const pid = await terminal.processId;
+    if (pid && vscode.window.terminals.includes(terminal)) terminalPids.set(terminal, pid);
+  };
+  const terminalFor = session => {
+    const terminal = vscode.window.terminals.find(terminal =>
+      terminal.creationOptions.env?.[marker] === session.name
+      || (session.attached && terminalPids.has(terminal)
+        && (terminalPids.get(terminal) === session.editorPid
+          || session.clientAncestors?.includes(terminalPids.get(terminal))))
+    );
+    if (terminal) knownSessions.set(terminal, session.name);
+    return terminal;
+  };
+  const label = ({ name, label }) => label || 'tmux ' + name.slice(-8);
+  const options = (name, displayName) => ({
+    name: label({ name, label: displayName }),
+    shellPath: '/usr/bin/env',
+    shellArgs: ['python3', context.asAbsolutePath('vendor/tmux-proxy.py'),
+      name, '--socket', socket, '--lock', join(lockDir, name), '--reattach'],
+    env: { [marker]: name, TMUX: null, TMUX_PANE: null },
+    isTransient: true
+  });
+  const shellStartup = async () => {
+    const shell = process.env.SHELL;
+    const kind = shell && basename(shell);
+    if (!['bash', 'zsh', 'fish'].includes(kind)) return {};
+    const enabled = vscode.workspace.getConfiguration('nativeTmux').get(kind + 'ShellIntegration');
+    const editorEnabled = vscode.workspace.getConfiguration('terminal.integrated').get('shellIntegration.enabled');
+    if (!enabled || editorEnabled === false) return {};
+    const directory = join(vscode.env.appRoot, 'out/vs/workbench/contrib/terminal/common/scripts');
+    const quote = value => "'" + value.replaceAll("'", "'\"'\"'") + "'";
+    if (kind === 'zsh') {
+      const files = { env: '.zshenv', profile: '.zprofile', rc: '.zshrc', login: '.zlogin' };
+      const entries = Object.entries(files);
+      const sources = entries.map(([file]) => join(directory, 'shellIntegration-' + file + '.zsh'));
+      try { await Promise.all(sources.map(script => access(script))); } catch { return {}; }
+      const zdotdir = join(lockDir, 'zsh');
+      await mkdir(zdotdir, { recursive: true, mode: 0o700 });
+      await Promise.all(entries.map(([file, filename], index) =>
+        atomicWrite(join(zdotdir, filename),
+          (file === 'env' ? 'unset VSCODE_PROFILE_INITIALIZED VSCODE_SHELL_INTEGRATION\n' : '')
+          + 'source ' + quote(sources[index]) + '\n')
+      ));
+      return {
+        shellArgs: [shell, '-il'],
+        shellEnvironment: {
+          ZDOTDIR: zdotdir,
+          USER_ZDOTDIR: process.env.ZDOTDIR || homedir(),
+          VSCODE_INJECTION: '1',
+          TERM_PROGRAM: 'vscode'
+        }
+      };
+    }
+    if (kind === 'fish') {
+      const script = join(directory, 'shellIntegration.fish');
+      try { await access(script); } catch { return {}; }
+      return {
+        shellArgs: [shell, '-il', '--init-command',
+          "if not set -q VSCODE_SHELL_INTEGRATION; source '" + script.replace(/[\\']/g, '\\$&') + "'; end"],
+        shellEnvironment: { TERM_PROGRAM: 'vscode' }
+      };
+    }
+    const script = join(directory, 'shellIntegration-bash.sh');
+    try { await access(script); } catch { return {}; }
+    const rc = join(lockDir, 'bashrc');
+    await atomicWrite(rc, [
+      'native_tmux_refresh_editor() {',
+      '  if [[ -n "${NATIVE_TMUX_ENV_FILE:-}" && -r "$NATIVE_TMUX_ENV_FILE" ]]; then',
+      '    source "$NATIVE_TMUX_ENV_FILE"',
+      '  fi',
+      '}',
+      'VSCODE_INJECTION=1',
+      'VSCODE_SHELL_LOGIN=1',
+      'source ' + quote(script),
+      'PROMPT_COMMAND+=(native_tmux_refresh_editor)',
+      'native_tmux_refresh_editor',
+      ''
+    ].join('\n'));
+    return { shellArgs: [shell, '--rcfile', rc, '-i'] };
+  };
+  const historyLimit = () => vscode.workspace.getConfiguration('nativeTmux').get('historyLimit', 10000);
+  const newOptions = async () => {
+    const active = vscode.window.activeTextEditor?.document.uri;
+    const folder = (active && vscode.workspace.getWorkspaceFolder(active)) ?? folders?.[0];
+    return options(await service.create(folder?.uri.fsPath ?? homedir(), { ...await shellStartup(), historyLimit: historyLimit() }));
+  };
+  const activeSessionPath = join(lockDir, workspacePrefix(workspace.toString()) + 'active');
+  let activeSessionWrite = Promise.resolve();
+  let restoreInFlight;
+  const restore = () => {
+    if (restoreInFlight) return restoreInFlight;
+    const opened = new Map();
+    restoreInFlight = (async () => {
+      const preferred = await readFile(activeSessionPath, 'utf8').catch(() => undefined);
+      let pending;
+      for (let attempt = 0; attempt < 11; attempt++) {
+        const waiting = new Set();
+        const sessions = (await service.list()).sort((a, b) => a.created - b.created || a.order - b.order);
+        const byName = new Map(sessions.map(session => [session.name, session]));
+        const open = (session, visiting = new Set()) => {
+          const openedTab = opened.get(session.name);
+          const existing = terminalFor(session) ?? (vscode.window.terminals.includes(openedTab) ? openedTab : undefined);
+          if (existing || session.attached || visiting.has(session.name)) return existing;
+          visiting.add(session.name);
+          const parent = byName.get(session.parent);
+          const parentTerminal = parent && open(parent, visiting);
+          const terminal = vscode.window.createTerminal({
+            ...options(session.name, session.label),
+            ...(parentTerminal && { location: { parentTerminal } })
+          });
+          opened.set(session.name, terminal);
+          return terminal;
+        };
+        for (const session of sessions) {
+          if ((pending && !pending.has(session.name)) || terminalFor(session)) continue;
+          if (session.attached) waiting.add(session.name);
+          else open(session);
+        }
+        // The old window can still be releasing its tmux client on reopen.
+        // Retry only those sessions, without taking over an attached client.
+        if (!waiting.size || attempt === 10) break;
+        pending = waiting;
+        await new Promise(resolve => setTimeout(resolve, 500));
+      }
+      const wasActive = opened.get(preferred);
+      if (!wasActive) return;
+      const restoredTabs = [...opened.values()];
+      await Promise.race([
+        Promise.allSettled(restoredTabs.map(terminal => terminal.processId)),
+        new Promise(resolve => setTimeout(resolve, 1500))
+      ]);
+      const current = vscode.window.activeTerminal;
+      if (vscode.window.terminals.includes(wasActive)
+        && (!current || restoredTabs.includes(current))) wasActive.show(true);
+    })().finally(() => { restoreInFlight = undefined; });
+    return restoreInFlight;
+  };
+  const report = error => vscode.window.showErrorMessage('EverTerm: ' + error.message);
+  const register = (id, handler) => vscode.commands.registerCommand(id, async (...args) => {
+    try { await handler(...args); } catch (error) { await report(error); }
+  });
+
+  const changed = new vscode.EventEmitter();
+  const refresh = () => changed.fire(undefined);
+  const state = session => terminalFor(session)
+    ? 'Here' : session.attached ? 'Elsewhere' : 'Detached';
+  const descriptions = { Here: 'Open here', Elsewhere: 'Attached elsewhere', Detached: 'Detached' };
+  let view;
+  view = vscode.window.createTreeView('nativeTmux.sessions', {
+    treeDataProvider: {
+      onDidChangeTreeData: changed.event,
+      async getChildren() {
+        try {
+          const sessions = await service.list();
+          view.message = sessions.length ? undefined : 'No sessions for this workspace.';
+          return sessions.sort((a, b) => b.created - a.created);
+        } catch (error) {
+          view.message = 'Could not list sessions. ' + error.message;
+          return [];
+        }
+      },
+      getTreeItem(session) {
+        const location = state(session);
+        const item = new vscode.TreeItem(label(session));
+        item.id = session.name;
+        item.description = descriptions[location];
+        item.tooltip = descriptions[location]
+          + (session.created ? ' · Created ' + new Date(session.created).toLocaleString() : '');
+        item.contextValue = 'nativeTmux' + location;
+        item.iconPath = new vscode.ThemeIcon('terminal');
+        item.command = location === 'Elsewhere'
+          ? { command: 'nativeTmux.takeOver', title: 'Move Session Here', arguments: [session] }
+          : { command: 'nativeTmux.attach', title: 'Open Session', arguments: [session] };
+        return item;
+      }
+    }
+  });
+  const moveHere = async item => {
+    if (!item) return;
+    const host = { allWorkspaces: true };
+    const current = (await service.list(host)).find(session => session.name === item.name);
+    if (!current) return;
+    const local = terminalFor(current);
+    if (local) { local.show(); return; }
+    if (current.attached) {
+      const answer = await vscode.window.showWarningMessage(
+        'Move ' + label(current) + ' into this window?',
+        { modal: true, detail: 'Other clients will detach. The shell and its running processes stay alive.' },
+        'Move Session Here'
+      );
+      if (answer !== 'Move Session Here') return;
+      await service.detachClients(current.name);
+      // Give the old bridge time to release its local attachment lock.
+      for (let attempt = 0; attempt < 15; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 150));
+        const remaining = (await service.list(host)).find(session => session.name === current.name);
+        if (!remaining || remaining.attached) continue;
+        vscode.window.createTerminal(options(remaining.name, remaining.label)).show();
+        refresh();
+        return;
+      }
+      await vscode.window.showWarningMessage('The session is still attached. Try again from the Sessions view.');
+      return;
+    }
+    vscode.window.createTerminal(options(current.name, current.label)).show();
+  };
+  const manageHost = async () => {
+    const sessions = await service.list({ allWorkspaces: true });
+    sessions.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.created - a.created);
+    const entries = await Promise.all(sessions.map(async session => {
+      let details;
+      try { details = await service.paneDetails(session.name); } catch { /* pane may have exited */ }
+      return {
+        session,
+        label: label(session),
+        description: [session.pinned ? 'Pinned' : undefined, descriptions[state(session)], session.workspace ?? 'Unknown workspace'].filter(Boolean).join(' · '),
+        detail: [details?.command, details?.cwd,
+          session.lastAttached && 'Last attached ' + new Date(session.lastAttached).toLocaleString()]
+          .filter(Boolean).join(' · ')
+      };
+    }));
+    if (!entries.length) {
+      await vscode.window.showInformationMessage('No managed tmux sessions on this host.');
+      return;
+    }
+    const entry = await vscode.window.showQuickPick(entries, {
+      placeHolder: 'Choose a managed session on this host', matchOnDescription: true, matchOnDetail: true
+    });
+    if (!entry) return;
+    const { session } = entry;
+    const localTab = terminalFor(session);
+    const actions = [session.pinned ? 'Unpin Session' : 'Pin Session'];
+    if (localTab) actions.unshift('Focus Terminal');
+    else if (!session.attached) actions.unshift('Open Session', 'Terminate Session');
+    else actions.unshift('Move Session Here');
+    const action = await vscode.window.showQuickPick(actions, { placeHolder: entry.label });
+    if (action === 'Pin Session' || action === 'Unpin Session') {
+      await service.setPinned(session.name, action === 'Pin Session');
+      refresh();
+    }
+    if (action === 'Move Session Here') await moveHere(session);
+    if (action === 'Focus Terminal') localTab.show();
+    if (action === 'Open Session') {
+      const current = (await service.list({ allWorkspaces: true })).find(item => item.name === session.name);
+      if (current?.attached === 0) vscode.window.createTerminal(options(current.name, current.label)).show();
+      else await vscode.window.showInformationMessage('This session is no longer available to attach.');
+    }
+    if (action === 'Terminate Session' && await vscode.window.showWarningMessage(
+      'Terminate ' + entry.label + ' and stop its running processes?', { modal: true }, 'Terminate'
+    ) === 'Terminate') {
+      if (!await service.stop(session.name, { allWorkspaces: true })) {
+        await vscode.window.showWarningMessage('Session kept running because a client is attached.');
+      }
+      refresh();
+    }
+  };
+  const cleanHost = async () => {
+    const host = { allWorkspaces: true };
+    const sessions = (await service.list(host)).filter(session => !session.attached && !session.pinned);
+    if (!sessions.length) {
+      await vscode.window.showInformationMessage('No unpinned detached sessions to clean up.');
+      return;
+    }
+    const selected = await vscode.window.showQuickPick(sessions.map(session => ({
+      session, label: label(session), description: session.workspace
+    })), { canPickMany: true, placeHolder: 'Select detached sessions to terminate' });
+    if (!selected?.length) return;
+    const confirmation = await vscode.window.showWarningMessage(
+      'Terminate ' + selected.length + ' detached session(s) and their running processes?',
+      { modal: true }, 'Terminate'
+    );
+    if (confirmation !== 'Terminate') return;
+    const current = await service.list(host);
+    let removed = 0;
+    for (const { session } of selected) {
+      const present = current.find(entry => entry.name === session.name);
+      if (present && !present.attached && !present.pinned
+        && await service.stop(session.name, { ...host, skipPinned: true })) removed++;
+    }
+    refresh();
+    await vscode.window.showInformationMessage('Terminated ' + removed + ' session(s).');
+  };
+  const automationKey = 'automationProfile.' + (process.platform === 'darwin' ? 'osx' : 'linux');
+  const backupKey = 'nativeTmux.previousAutomationProfile';
+  const terminalConfig = () => vscode.workspace.getConfiguration('terminal.integrated');
+  const enableDebug = async () => {
+    const config = terminalConfig();
+    const previous = config.inspect(automationKey)?.workspaceValue;
+    const backup = context.workspaceState.get(backupKey);
+    const alreadyManaged = isLauncher(previous?.args?.[1]);
+    const previousShell = alreadyManaged ? previous.args[5] : previous?.path;
+    // Workspace storage can be recreated on a new Remote SSH connection.
+    // Recover the underlying shell from an existing managed profile instead
+    // of recursively using the automation launcher as the shell.
+    const candidate = backup?.previous?.path ?? previousShell;
+    const shell = candidate && basename(candidate) !== 'env' ? candidate : process.env.SHELL ?? '/bin/bash';
+    await vscode.workspace.fs.stat(vscode.Uri.file(shell));
+    if (!backup) {
+      await context.workspaceState.update(backupKey, alreadyManaged ? {} : { previous });
+    }
+    await config.update(automationKey, {
+      path: '/usr/bin/env',
+      args: ['python3', stableLauncher,
+        workspacePrefix(workspace.toString()), socket, lockDir, shell]
+    }, vscode.ConfigurationTarget.Workspace);
+    await vscode.window.showInformationMessage('EverTerm debug terminals enabled. Close any existing debug terminal before pressing F5.');
+  };
+  const disableDebug = async () => {
+    const backup = context.workspaceState.get(backupKey);
+    const config = terminalConfig();
+    const current = config.inspect(automationKey)?.workspaceValue;
+    if (isLauncher(current?.args?.[1])
+      && current.args[2] === workspacePrefix(workspace.toString())) {
+      const previous = backup?.previous;
+      await config.update(automationKey, isLauncher(previous?.args?.[1]) ? undefined : previous,
+        vscode.ConfigurationTarget.Workspace);
+    }
+    await context.workspaceState.update(backupKey, undefined);
+  };
+  const enableHostDebug = async () => {
+    if (vscode.env.remoteName !== 'ssh-remote') {
+      await vscode.window.showInformationMessage('Open a Remote SSH window to configure this host.');
+      return;
+    }
+    // The public configuration API has no target for Remote User settings.
+    const profile = {
+      path: '/usr/bin/env',
+      args: ['python3', stableLauncher,
+        'folder:${workspaceFolder}', socket, lockDir, process.env.SHELL ?? '/bin/bash']
+    };
+    const setting = JSON.stringify({ ['terminal.integrated.' + automationKey]: profile }, null, 2);
+    await vscode.commands.executeCommand('workbench.action.openRemoteSettingsFile');
+    await vscode.env.clipboard.writeText(setting);
+    await vscode.window.showInformationMessage(
+      'Host automation settings copied. Merge them into Remote Settings (JSON). Workspace overrides still take precedence.'
+    );
+  };
+  const ownsDebugProfile = () => {
+    const profile = terminalConfig().get(automationKey);
+    return Array.isArray(profile?.args)
+      && isLauncher(profile.args[1]);
+  };
+  const idleDebugTitles = new Map();
+  const debugTerminals = vscode.debug.registerDebugConfigurationProvider('debugpy', {
+    async resolveDebugConfigurationWithSubstitutedVariables(_folder, configuration) {
+      if (configuration.request !== 'launch' || !ownsDebugProfile()
+        || (configuration.console && configuration.console !== 'integratedTerminal')) return configuration;
+      const title = configuration.consoleTitle || configuration.name || 'Python Debug Console';
+      try {
+        const sessions = await service.list();
+        for (const [candidate, base] of idleDebugTitles) {
+          if (title !== base) continue;
+          const tabs = vscode.window.terminals.filter(terminal => terminal.name === candidate);
+          if (tabs.length !== 1) {
+            idleDebugTitles.delete(candidate);
+            continue;
+          }
+          const session = sessions.find(entry => entry.attached === 1 && terminalFor(entry) === tabs[0]);
+          if (!session || !await service.isIdle(session.name)) continue;
+          // Concurrent resolves may inspect the same process. Only one can reserve it.
+          if (idleDebugTitles.delete(candidate)) {
+            return { ...configuration, consoleTitle: candidate, nativeTmuxBaseTitle: title };
+          }
+        }
+      } catch {
+        // A failed probe must never make an existing terminal eligible for reuse.
+      }
+      return { ...configuration, consoleTitle: title + ' · ' + randomUUID(), nativeTmuxBaseTitle: title };
+    }
+  });
+  const debugTracker = vscode.debug.registerDebugAdapterTrackerFactory('debugpy', {
+    createDebugAdapterTracker(session) {
+      const title = session.configuration.consoleTitle;
+      if (!ownsDebugProfile() || typeof title !== 'string') return;
+      const requests = new Set();
+      return {
+        onDidSendMessage(message) {
+          if (message.type === 'request' && message.command === 'runInTerminal'
+            && message.arguments?.kind === 'integrated') {
+            requests.add(message.seq);
+          }
+        },
+        onWillReceiveMessage(message) {
+          if (message.type !== 'response' || !requests.delete(message.request_seq)) return;
+          const pid = message.body?.shellProcessId;
+          if (!message.success || !Number.isSafeInteger(pid)) return;
+          const terminals = vscode.window.terminals.filter(terminal => terminal.name === title);
+          if (terminals.length === 1) {
+            terminalPids.set(terminals[0], pid);
+            refresh();
+          }
+        }
+      };
+    }
+  });
+  const pendingFocus = new Map();
+  const focusNewProfileTerminal = terminal => {
+    void trackPid(terminal).then(refresh, refresh);
+    refresh();
+    const name = terminal.creationOptions.env?.[marker];
+    const expiry = pendingFocus.get(name);
+    if (!expiry) return;
+    clearTimeout(expiry);
+    pendingFocus.delete(name);
+    // Wait for the editor to finish inserting the terminal into its group.
+    setImmediate(() => {
+      if (vscode.window.terminals.includes(terminal)) terminal.show();
+    });
+  };
+  const terminateClosedTerminal = async (name, pid) => {
+    const hostScope = { allWorkspaces: true };
+    let session;
+    // A window can emit the close event before its tmux client exits.
+    for (let attempt = 0; attempt < 10; attempt++) {
+      session = (await service.list(hostScope)).find(entry =>
+        name ? entry.name === name : pid && entry.editorPid === pid
+      );
+      if (!session || !session.attached) break;
+      await new Promise(resolve => setTimeout(resolve, 150));
+    }
+    if (!session || session.attached) return;
+    const idle = await service.isIdle(session.name, hostScope);
+    if (!idle) {
+      const answer = await vscode.window.showWarningMessage(
+        label(session) + ' may still have running work. Terminate the session?',
+        { modal: true, detail: 'Cancel to keep the session available for reattachment.' }, 'Terminate'
+      );
+      if (answer !== 'Terminate') return;
+    }
+    // The server checks attachment again in the same command that kills it.
+    if (!await service.stop(session.name, hostScope)) {
+      await vscode.window.showWarningMessage('Session kept running because a client is attached.');
+    }
+  };
+  const poll = setInterval(() => { if (view.visible) refresh(); }, 5000);
+  context.subscriptions.push(
+    changed, view, debugTerminals, debugTracker,
+    vscode.debug.onDidTerminateDebugSession(session => {
+      const { consoleTitle, nativeTmuxBaseTitle } = session.configuration;
+      if (session.type === 'debugpy' && typeof consoleTitle === 'string'
+        && typeof nativeTmuxBaseTitle === 'string'
+        && vscode.window.terminals.some(terminal => terminal.name === consoleTitle)) {
+        idleDebugTitles.set(consoleTitle, nativeTmuxBaseTitle);
+      }
+    }),
+    { dispose: () => clearInterval(poll) },
+    view.onDidChangeVisibility(event => { if (event.visible) refresh(); }),
+    vscode.window.onDidOpenTerminal(focusNewProfileTerminal),
+    vscode.window.onDidChangeActiveTerminal(terminal => {
+      if (!terminal || restoreInFlight) return;
+      const name = terminal.creationOptions.env?.[marker] ?? knownSessions.get(terminal);
+      if (name) {
+        activeSessionWrite = activeSessionWrite.then(() => atomicWrite(activeSessionPath, name)).catch(() => {});
+      }
+    }),
+    { dispose: () => {
+      for (const expiry of pendingFocus.values()) clearTimeout(expiry);
+      pendingFocus.clear();
+    } },
+    vscode.window.onDidCloseTerminal(terminal => {
+      const name = terminal.creationOptions.env?.[marker] ?? knownSessions.get(terminal);
+      const pid = terminalPids.get(terminal);
+      if (pid && terminal.exitStatus?.reason === vscode.TerminalExitReason.Shutdown) shutdownPids.add(pid);
+      knownSessions.delete(terminal);
+      terminalPids.delete(terminal);
+      idleDebugTitles.delete(terminal.name);
+      refresh();
+      if (terminal.exitStatus?.reason === vscode.TerminalExitReason.User
+        && (name || pid) && vscode.workspace.getConfiguration('nativeTmux').get('terminateOnClose')) {
+        void terminateClosedTerminal(name, pid).catch(report).finally(refresh);
+      }
+    }),
+    vscode.window.registerTerminalProfileProvider('nativeTmux', {
+      async provideTerminalProfile(token) {
+        if (token?.isCancellationRequested) return;
+        const terminalOptions = await newOptions();
+        const name = terminalOptions.env[marker];
+        pendingFocus.set(name, setTimeout(() => pendingFocus.delete(name), 10000));
+        return new vscode.TerminalProfile(terminalOptions);
+      }
+    }),
+    register('nativeTmux.new', async () => vscode.window.createTerminal(await newOptions()).show()),
+    register('nativeTmux.restore', restore),
+    register('nativeTmux.split', async () => {
+      const active = vscode.window.activeTerminal;
+      const parent = active && (await service.list()).find(session => terminalFor(session) === active);
+      if (!parent) {
+        await vscode.window.showInformationMessage('Select a managed terminal in this workspace to split it.');
+        return;
+      }
+      const { cwd } = await service.paneDetails(parent.name);
+      const name = await service.create(cwd, { ...await shellStartup(), parent: parent.name, historyLimit: historyLimit() });
+      const location = vscode.window.terminals.includes(active) ? { parentTerminal: active } : undefined;
+      vscode.window.createTerminal({ ...options(name), location }).show();
+    }),
+    register('nativeTmux.enableDebug', enableDebug),
+    register('nativeTmux.enableHostDebug', enableHostDebug),
+    register('nativeTmux.disableDebug', disableDebug),
+    register('nativeTmux.refresh', refresh),
+    register('nativeTmux.manageHost', manageHost),
+    register('nativeTmux.cleanHost', cleanHost),
+    register('nativeTmux.takeOver', moveHere),
+    register('nativeTmux.attach', async item => {
+      if (!item) return;
+      const session = (await service.list()).find(entry => entry.name === item.name);
+      if (!session) {
+        refresh();
+        return vscode.window.showInformationMessage('This tmux session has ended.');
+      }
+      const terminal = terminalFor(session);
+      if (terminal) terminal.show();
+      else if (!session.attached) vscode.window.createTerminal(options(session.name, session.label)).show();
+      else await vscode.window.showInformationMessage('This tmux session is attached elsewhere.');
+    }),
+    register('nativeTmux.saveTabName', async () => {
+      const terminal = vscode.window.activeTerminal;
+      const name = terminal?.creationOptions.env?.[marker];
+      if (!name) {
+        await vscode.window.showInformationMessage('Select a EverTerm terminal first.');
+        return;
+      }
+      await service.rename(name, terminal.name.trim());
+      refresh();
+    }),
+    register('nativeTmux.rename', async item => {
+      const session = (await service.list()).find(entry => entry.name === item?.name);
+      if (!session) { refresh(); return; }
+      const value = await vscode.window.showInputBox({
+        title: 'Rename tmux Session',
+        value: label(session),
+        validateInput: input => {
+          const name = input.trim();
+          return !name || name.length > 80 || /[\x00-\x1f\x7f]/.test(name)
+            ? 'Use a name of 1–80 characters without control characters.' : undefined;
+        }
+      });
+      if (value === undefined) return;
+      await service.rename(session.name, value.trim());
+      refresh();
+    }),
+    register('nativeTmux.detach', item => {
+      if (item) terminalFor(item)?.dispose();
+    }),
+    register('nativeTmux.stop', async item => {
+      const list = await service.list();
+      const choice = item ? list.find(session => session.name === item.name)
+        : await vscode.window.showQuickPick(list.map(session => ({
+          ...session, label: label(session), description: descriptions[state(session)]
+        })), { placeHolder: 'Select the session to terminate' });
+      if (!choice) { refresh(); return; }
+      if (await vscode.window.showWarningMessage('Terminate ' + label(choice) + ' and stop its running processes?',
+        { modal: true }, 'Terminate') !== 'Terminate') return;
+      terminalFor(choice)?.dispose();
+      for (let attempt = 0; attempt < 10; attempt++) {
+        if (await service.stop(choice.name)) { refresh(); return; }
+        await new Promise(resolve => setTimeout(resolve, 150));
+      }
+      refresh();
+      await vscode.window.showWarningMessage('Session kept running because a client is still attached.');
+    })
+  );
+
+  for (const terminal of vscode.window.terminals) void trackPid(terminal).then(refresh, refresh);
+
+  // Startup restore is independent of the editor's terminal persistence.
+  if (vscode.workspace.getConfiguration('nativeTmux').get('autoRestore', true)) void restore().catch(report);
+}
+
+async function deactivate() {
+  await detachOnExit?.().catch(() => {});
+}
+
+module.exports = { activate, deactivate };
