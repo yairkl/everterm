@@ -4,7 +4,7 @@
 
 ## Get started
 
-1. Install EverTerm in the VS Code window where you work. For Remote SSH, install it on the SSH host from the Extensions view.
+1. Download the VSIX from [GitHub Releases](https://github.com/yairkl/everterm/releases) and choose **Extensions: Install from VSIX…** in the VS Code window where you work. For Remote SSH, install it on the SSH host from the Extensions view.
 2. Make sure the workspace host has `tmux` and Python 3 available. Check with `tmux -V` and `python3 --version`.
 3. Open a folder or workspace and run **EverTerm: New Terminal**. To use it for every new terminal, run **Terminal: Select Default Profile** and choose **EverTerm**.
 
@@ -36,14 +36,14 @@ To configure a Linux SSH host for single-folder workspaces, run **EverTerm: Enab
 
 The settings keep their original `nativeTmux` prefix for compatibility.
 
-| Setting | Default | Effect |
-| --- | --- | --- |
-| `nativeTmux.autoRestore` | `true` | Reopen surviving sessions when the workspace opens. |
-| `nativeTmux.historyLimit` | `10000` | History rows retained by new interactive sessions, from 0 to 100,000. |
-| `nativeTmux.terminateOnClose` | `true` | End idle sessions on explicit tab close and ask about sessions with possible running work. Set to `false` to detach instead. |
-| `nativeTmux.bashShellIntegration` | `true` | Enable editor shell integration in new managed Bash shells. |
-| `nativeTmux.zshShellIntegration` | `true` | Enable editor shell integration in new managed Zsh shells. |
-| `nativeTmux.fishShellIntegration` | `true` | Enable editor shell integration in new managed Fish shells. |
+| Setting                           | Default | Effect                                                                                                                       |
+| --------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `nativeTmux.autoRestore`          | `true`  | Reopen surviving sessions when the workspace opens.                                                                          |
+| `nativeTmux.historyLimit`         | `10000` | History rows retained by new interactive sessions, from 0 to 100,000.                                                        |
+| `nativeTmux.terminateOnClose`     | `true`  | End idle sessions on explicit tab close and ask about sessions with possible running work. Set to `false` to detach instead. |
+| `nativeTmux.bashShellIntegration` | `true`  | Enable editor shell integration in new managed Bash shells.                                                                  |
+| `nativeTmux.zshShellIntegration`  | `true`  | Enable editor shell integration in new managed Zsh shells.                                                                   |
+| `nativeTmux.fishShellIntegration` | `true`  | Enable editor shell integration in new managed Fish shells.                                                                  |
 
 Shell integration uses the editor’s scripts and respects its global toggle. Bash reloads editor connection and Git askpass variables at the next prompt after reconnecting. Press Enter at an existing prompt before using those tools. Existing shells retain their startup configuration.
 
@@ -55,4 +55,4 @@ EverTerm has a new extension ID. In each environment where the preview is instal
 
 EverTerm has no telemetry. History and session metadata stay on the workspace host. The terminal bridge includes code adapted from [Persisterm](https://github.com/MikeHolman/Persisterm), with its MIT license included in the package.
 
-For development, run `node --test test/host-sessions.test.js`, `python3 test/reconnect-output.py`, and `python3 test/reconnect-vim.py` on a host with tmux and Vim. See the project's Remote SSH fixtures for additional regression coverage.
+For development, install Node.js 22, Python 3, tmux, and Vim, then run `npm ci` and `npm test`. See the [release guide](https://github.com/yairkl/everterm/blob/master/RELEASING.md) for the hooks, CI checks, and packaging workflow.
