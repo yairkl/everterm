@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.4
+
+- Configured EverTerm automatically on the first integrated Python debug launch, with an opt-out and support for refreshing older workspace profiles.
+
 ## 0.7.3
 
 - Preserved soft wraps in restored terminal output so long URLs and text stay intact when copied.

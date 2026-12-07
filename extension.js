@@ -764,10 +764,43 @@ async function activate(context) {
   const backupKey = "everterm.previousAutomationProfile";
   const terminalConfig = () =>
     vscode.workspace.getConfiguration("terminal.integrated");
-  const enableDebug = async () => {
-    await ensurePython();
+  const writeDebugProfile = async (config, profile) => {
+    await config.update(
+      automationKey,
+      profile,
+      vscode.ConfigurationTarget.Workspace
+    );
+    // VS Code throttles terminal profile detection to two seconds. debugpy's
+    // runInTerminal uses the cached profile, and no public event exposes when
+    // the new profile reaches the extension host.
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+  };
+  const configureDebugProfile = async (force = false) => {
+    if (!vscode.workspace.isTrusted) return false;
     const config = terminalConfig();
-    const previous = config.inspect(automationKey)?.workspaceValue;
+    const scopes = config.inspect(automationKey);
+    const previous = scopes?.workspaceValue;
+    const effective = config.get(automationKey);
+    if (!force) {
+      if (isLauncher(effective?.args?.[1])) {
+        if (previous === undefined) return true;
+      } else if (
+        effective != null ||
+        previous !== undefined ||
+        scopes?.workspaceFolderValue !== undefined ||
+        scopes?.globalValue !== undefined
+      ) {
+        return false;
+      }
+    }
+    if (force) await ensurePython();
+    else {
+      const [hasPython, hasTmux] = await Promise.all([
+        available(pythonPath(), ["--version"]),
+        available(tmuxPath(), ["-V"]),
+      ]);
+      if (!hasPython || !hasTmux) return false;
+    }
     const backup =
       context.workspaceState.get(backupKey) ??
       context.workspaceState.get("nativeTmux.previousAutomationProfile");
@@ -778,7 +811,7 @@ async function activate(context) {
     // of recursively using the automation launcher as the shell.
     const candidate = backup?.previous?.path ?? previousShell;
     const shell =
-      candidate && basename(candidate) !== "env"
+      typeof candidate === "string" && basename(candidate) !== "env"
         ? candidate
         : (process.env.SHELL ?? "/bin/bash");
     await vscode.workspace.fs.stat(vscode.Uri.file(shell));
@@ -788,28 +821,41 @@ async function activate(context) {
         alreadyManaged ? {} : { previous }
       );
     }
-    await config.update(
-      automationKey,
-      {
-        path: "/usr/bin/env",
-        args: [
-          pythonPath(),
-          stableLauncher,
-          workspacePrefix(workspace.toString()),
-          socket,
-          lockDir,
-          shell,
-          "--tmux-path",
-          tmuxPath(),
-        ],
-      },
-      vscode.ConfigurationTarget.Workspace
-    );
+    const profile = {
+      path: "/usr/bin/env",
+      args: [
+        pythonPath(),
+        stableLauncher,
+        workspacePrefix(workspace.toString()),
+        socket,
+        lockDir,
+        shell,
+        "--tmux-path",
+        tmuxPath(),
+      ],
+    };
+    if (
+      previous?.path !== profile.path ||
+      JSON.stringify(previous?.args) !== JSON.stringify(profile.args)
+    ) {
+      await writeDebugProfile(config, profile);
+    }
+    return true;
+  };
+  const enableDebug = async () => {
+    if (!(await configureDebugProfile(true))) return;
+    if (!autoDebugEnabled()) {
+      await settings().update(
+        "autoDebugTerminals",
+        true,
+        vscode.ConfigurationTarget.Workspace
+      );
+    }
     await vscode.window.showInformationMessage(
       "EverTerm debug terminals enabled. Close any existing debug terminal before pressing F5."
     );
   };
-  const disableDebug = async () => {
+  const restoreDebugProfile = async () => {
     const backup =
       context.workspaceState.get(backupKey) ??
       context.workspaceState.get("nativeTmux.previousAutomationProfile");
@@ -820,10 +866,9 @@ async function activate(context) {
       current.args[2] === workspacePrefix(workspace.toString())
     ) {
       const previous = backup?.previous;
-      await config.update(
-        automationKey,
-        isLauncher(previous?.args?.[1]) ? undefined : previous,
-        vscode.ConfigurationTarget.Workspace
+      await writeDebugProfile(
+        config,
+        isLauncher(previous?.args?.[1]) ? undefined : previous
       );
     }
     await context.workspaceState.update(backupKey, undefined);
@@ -831,6 +876,21 @@ async function activate(context) {
       "nativeTmux.previousAutomationProfile",
       undefined
     );
+  };
+  const autoDebugEnabled = () => setting("autoDebugTerminals", true);
+  let debugProfileUpdate = Promise.resolve();
+  const queueDebugProfileUpdate = (callback) => {
+    const update = debugProfileUpdate.then(callback);
+    debugProfileUpdate = update.catch(() => {});
+    return update;
+  };
+  const disableDebug = async () => {
+    await settings().update(
+      "autoDebugTerminals",
+      false,
+      vscode.ConfigurationTarget.Workspace
+    );
+    await queueDebugProfileUpdate(restoreDebugProfile);
   };
   const enableHostDebug = async () => {
     if (vscode.env.remoteName !== "ssh-remote") {
@@ -881,11 +941,21 @@ async function activate(context) {
       ) {
         if (
           configuration.request !== "launch" ||
-          !ownsDebugProfile() ||
           (configuration.console &&
             configuration.console !== "integratedTerminal")
         )
           return configuration;
+        try {
+          await queueDebugProfileUpdate(() =>
+            autoDebugEnabled() ? configureDebugProfile() : restoreDebugProfile()
+          );
+        } catch (error) {
+          console.warn(
+            "EverTerm could not configure the debug terminal",
+            error
+          );
+        }
+        if (!ownsDebugProfile()) return configuration;
         const title =
           configuration.consoleTitle ||
           configuration.name ||
@@ -1123,7 +1193,17 @@ async function activate(context) {
         : undefined;
       vscode.window.createTerminal({ ...options(name), location }).show();
     }),
-    register("everterm.enableDebug", enableDebug),
+    vscode.workspace.onDidChangeConfiguration((event) => {
+      if (
+        event.affectsConfiguration("everterm.autoDebugTerminals") &&
+        !autoDebugEnabled()
+      ) {
+        void queueDebugProfileUpdate(restoreDebugProfile).catch(report);
+      }
+    }),
+    register("everterm.enableDebug", () =>
+      queueDebugProfileUpdate(enableDebug)
+    ),
     register("everterm.enableHostDebug", enableHostDebug),
     register("everterm.disableDebug", disableDebug),
     register("everterm.refresh", refresh),
@@ -1231,6 +1311,9 @@ async function activate(context) {
 
   for (const terminal of vscode.window.terminals)
     void trackPid(terminal).then(refresh, refresh);
+
+  if (!autoDebugEnabled())
+    void queueDebugProfileUpdate(restoreDebugProfile).catch(report);
 
   // Startup restore is independent of the editor's terminal persistence.
   if (setting("autoRestore", true)) {

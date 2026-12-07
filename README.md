@@ -31,24 +31,25 @@ Sessions live on the host. Restarting tmux or the host ends the running processe
 
 ## Debug Python in EverTerm
 
-In a Remote SSH workspace, run **EverTerm: Enable Debug Terminals in Workspace**. In your debugpy launch configuration, use:
+EverTerm sets up its debug terminal on the first **F5** launch of a Python debug configuration that uses the integrated terminal. Python 3 and tmux must be available on the workspace host. In your debugpy launch configuration, use:
 
 ```json
 "console": "integratedTerminal"
 ```
 
-Close old debug terminals, then press **F5**. A busy debug terminal won’t be reused. After a debug session ends, its terminal can be reused when the shell is idle. **Restore Previous Automation Profile** removes the workspace integration.
+Close old debug terminals, then press **F5**. A busy debug terminal won’t be reused. After a debug session ends, its terminal can be reused when the shell is idle. Set `everterm.autoDebugTerminals` to `false` to opt out and restore the previous workspace automation profile. **Restore Previous Automation Profile** also opts the workspace out. EverTerm preserves a custom automation profile unless you explicitly run **Enable Debug Terminals in Workspace**. Automatic setup writes the profile to workspace settings, which can contain paths specific to the host. A profile you set up separately in Remote Settings can still apply after a workspace opts out.
 
 To configure a Linux SSH host for single-folder workspaces, run **EverTerm: Enable Debug Terminals on This Host** and merge the copied setting into **Remote Settings (JSON)**. Workspace overrides take precedence. For saved multi-root workspaces, use the workspace command. Debug and task terminals share the editor’s automation profile. Keeping a shell alive does not preserve a debugger connection.
 
 ## Settings
 
-The automatic paths use EverTerm-managed tools when installed and otherwise fall back to `python3` and `tmux` on PATH. Set executable paths in User Settings for local workspaces or Remote Settings for the SSH host. Use a name available on that host’s PATH or an absolute path. If you change either path, rerun the debug terminal setup command for any automation profiles you enabled.
+The automatic paths use EverTerm-managed tools when installed and otherwise fall back to `python3` and `tmux` on PATH. Set executable paths in User Settings for local workspaces or Remote Settings for the SSH host. Use a name available on that host’s PATH or an absolute path. EverTerm updates workspace automation profiles on the next integrated Python debug launch. If you installed a host profile manually, rerun **Enable Debug Terminals on This Host** after changing either path.
 
 | Setting                         | Default | Effect                                                                                                                       |
 | ------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | `everterm.pythonPath`           | Auto    | Python 3 executable on the workspace host.                                                                                   |
 | `everterm.tmuxPath`             | Auto    | tmux executable on the workspace host.                                                                                       |
+| `everterm.autoDebugTerminals`   | `true`  | Set up EverTerm for integrated Python debugging on first launch.                                                             |
 | `everterm.autoRestore`          | `true`  | Reopen surviving sessions when the workspace opens.                                                                          |
 | `everterm.historyLimit`         | `10000` | History rows retained by new interactive sessions, from 0 to 100,000.                                                        |
 | `everterm.terminateOnClose`     | `true`  | End idle sessions on explicit tab close and ask about sessions with possible running work. Set to `false` to detach instead. |
@@ -60,7 +61,7 @@ Shell integration uses the editor’s scripts and respects its global toggle. Ba
 
 ## Upgrade from earlier versions
 
-Disable any preview installed under a previous extension ID. EverTerm can reopen sessions created by those versions. Move your preferences and custom keybindings to the `everterm.*` settings and command IDs. Reselect **EverTerm** as your default terminal profile and rerun debug terminal setup if your automation profile points to a versioned extension folder.
+Disable any preview installed under a previous extension ID. EverTerm can reopen sessions created by those versions. Move your preferences and custom keybindings to the `everterm.*` settings and command IDs. Reselect **EverTerm** as your default terminal profile. Recognized preview workspace debug profiles are refreshed on the next integrated Python debug launch.
 
 ## Privacy and attribution
 
@@ -69,3 +70,5 @@ EverTerm has no telemetry. History and session metadata stay on the workspace ho
 For development, install Node.js 22, Python 3, tmux, and Vim, then run `npm ci` and `npm test`. See the [release guide](https://github.com/yairkl/everterm/blob/master/RELEASING.md) for the hooks, CI checks, and packaging workflow.
 
 On Linux with VS Code, Xvfb, and `unzip` installed, run `bash test/workspace-restore/everterm-restore-regression.sh` to reproduce workspace reopening with staggered tmux client disconnects.
+
+On Linux with Microsoft Python and Python Debugger installed, run `bash test/debug-profile/everterm-auto-debug.sh` to verify automatic F5 setup, legacy profile migration, custom profile preservation, and opt-out in an isolated VS Code instance.
