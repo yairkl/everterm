@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.1
+
+- Added user-local dependency installation without sudo and host installation through the system package manager.
+
 ## 0.7.0
 
 - Renamed settings and commands to use the `everterm` namespace.

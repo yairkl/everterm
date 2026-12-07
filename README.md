@@ -5,10 +5,19 @@
 ## Get started
 
 1. Download the VSIX from [GitHub Releases](https://github.com/yairkl/everterm/releases) and choose **Extensions: Install from VSIX…** in the VS Code window where you work. For Remote SSH, install it on the SSH host from the Extensions view.
-2. Run **EverTerm: Set Up Dependencies** to check for tmux and Python 3 on the workspace host. If either is missing and a supported package manager is available, EverTerm can open a shell with the install command ready for you to review and run.
+2. Run **EverTerm: Set Up Dependencies** to check for Python 3 and tmux on the workspace host and install missing tools.
 3. Open a folder or workspace and run **EverTerm: New Terminal**. To use it for every new terminal, run **Terminal: Select Default Profile** and choose **EverTerm**.
 
 The extension runs on the workspace host. The main workflow was tested with VS Code 1.147.0 and a Linux Remote SSH host, including real Microsoft debugpy. EverTerm also runs on macOS workspace hosts, with more limited test coverage. For a Windows client, connect to a supported Unix host.
+
+## Install dependencies
+
+In a Remote SSH window, both options install on the SSH host.
+
+- **Install for My User** downloads missing tools from conda-forge into EverTerm’s extension storage. It needs outbound HTTPS access to conda-forge and an executable user storage directory. It supports glibc Linux and macOS on x64 and ARM64 and requires no administrator access.
+- **Install on This Host** runs the system package manager in a visible terminal. Linux package managers can prompt for `sudo`. On macOS, the option uses Homebrew when available.
+
+EverTerm checks the tools after setup. User-local installs persist across extension upgrades. You can also point EverTerm at existing executables with the settings below.
 
 ## Recover and manage sessions
 
@@ -34,18 +43,18 @@ To configure a Linux SSH host for single-folder workspaces, run **EverTerm: Enab
 
 ## Settings
 
-Set executable paths in User Settings for local workspaces or Remote Settings for the SSH host. Use a name available on that host’s PATH or an absolute path. If you change either path, rerun the debug terminal setup command for any automation profiles you enabled.
+The automatic paths use EverTerm-managed tools when installed and otherwise fall back to `python3` and `tmux` on PATH. Set executable paths in User Settings for local workspaces or Remote Settings for the SSH host. Use a name available on that host’s PATH or an absolute path. If you change either path, rerun the debug terminal setup command for any automation profiles you enabled.
 
-| Setting                         | Default   | Effect                                                                                                                       |
-| ------------------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `everterm.pythonPath`           | `python3` | Python 3 executable on the workspace host.                                                                                   |
-| `everterm.tmuxPath`             | `tmux`    | tmux executable on the workspace host.                                                                                       |
-| `everterm.autoRestore`          | `true`    | Reopen surviving sessions when the workspace opens.                                                                          |
-| `everterm.historyLimit`         | `10000`   | History rows retained by new interactive sessions, from 0 to 100,000.                                                        |
-| `everterm.terminateOnClose`     | `true`    | End idle sessions on explicit tab close and ask about sessions with possible running work. Set to `false` to detach instead. |
-| `everterm.bashShellIntegration` | `true`    | Enable editor shell integration in new managed Bash shells.                                                                  |
-| `everterm.zshShellIntegration`  | `true`    | Enable editor shell integration in new managed Zsh shells.                                                                   |
-| `everterm.fishShellIntegration` | `true`    | Enable editor shell integration in new managed Fish shells.                                                                  |
+| Setting                         | Default | Effect                                                                                                                       |
+| ------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `everterm.pythonPath`           | Auto    | Python 3 executable on the workspace host.                                                                                   |
+| `everterm.tmuxPath`             | Auto    | tmux executable on the workspace host.                                                                                       |
+| `everterm.autoRestore`          | `true`  | Reopen surviving sessions when the workspace opens.                                                                          |
+| `everterm.historyLimit`         | `10000` | History rows retained by new interactive sessions, from 0 to 100,000.                                                        |
+| `everterm.terminateOnClose`     | `true`  | End idle sessions on explicit tab close and ask about sessions with possible running work. Set to `false` to detach instead. |
+| `everterm.bashShellIntegration` | `true`  | Enable editor shell integration in new managed Bash shells.                                                                  |
+| `everterm.zshShellIntegration`  | `true`  | Enable editor shell integration in new managed Zsh shells.                                                                   |
+| `everterm.fishShellIntegration` | `true`  | Enable editor shell integration in new managed Fish shells.                                                                  |
 
 Shell integration uses the editor’s scripts and respects its global toggle. Bash reloads editor connection and Git askpass variables at the next prompt after reconnecting. Press Enter at an existing prompt before using those tools. Existing shells retain their startup configuration.
 

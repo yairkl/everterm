@@ -11,10 +11,15 @@ const {
   rm,
   writeFile,
 } = require("node:fs/promises");
-const { homedir } = require("node:os");
+const { homedir, hostname } = require("node:os");
 const { basename, join } = require("node:path");
 const { sessionService, workspacePrefix } = require("./sessions");
 const { available, installCommand } = require("./runtime");
+const {
+  installedTool,
+  installForUser,
+  userInstallSupported,
+} = require("./user-install");
 
 const socket = "vscode-native-tmux-v1";
 const marker = "VSCODE_NATIVE_TMUX_SESSION";
@@ -52,9 +57,14 @@ async function activate(context) {
       .getConfiguration("nativeTmux")
       .get(key, current.get(key, fallback));
   };
-  const tmuxPath = () => settings().get("tmuxPath", "tmux").trim() || "tmux";
-  const pythonPath = () =>
-    settings().get("pythonPath", "python3").trim() || "python3";
+  const toolsDir = join(context.globalStorageUri.fsPath, "tools");
+  const configuredPath = (key) => settings().get(key, "").trim();
+  const executable = (key, tool) => {
+    const path = configuredPath(key);
+    return path && path !== tool ? path : installedTool(toolsDir, tool);
+  };
+  const tmuxPath = () => executable("tmuxPath", "tmux");
+  const pythonPath = () => executable("pythonPath", "python3");
   const ensurePython = async () => {
     if (!(await available(pythonPath(), ["--version"]))) {
       throw Object.assign(
@@ -104,53 +114,128 @@ async function activate(context) {
     (typeof path === "string" &&
       path.endsWith("/vendor/automation-launcher.py"));
 
-  const setupDependencies = async () => {
-    const [hasPython, hasTmux] = await Promise.all([
-      available(pythonPath(), ["--version"]),
-      available(tmuxPath(), ["-V"]),
-    ]);
-    const missing = [
-      ...(hasPython ? [] : ["python3"]),
-      ...(hasTmux ? [] : ["tmux"]),
-    ];
-    if (!missing.length) {
-      void vscode.window.showInformationMessage(
-        "EverTerm found Python and tmux on this host."
-      );
-      return;
-    }
-    if (
-      (!hasPython && pythonPath() !== "python3") ||
-      (!hasTmux && tmuxPath() !== "tmux")
-    ) {
-      void vscode.window.showWarningMessage(
-        "A configured executable could not run. Check everterm.pythonPath and everterm.tmuxPath."
-      );
-      return;
-    }
-    const command = await installCommand(missing);
-    if (!command) {
-      void vscode.window.showWarningMessage(
-        "Install " +
-          missing.join(" and ") +
-          " with this host’s package manager, or specify their executable paths in EverTerm settings."
-      );
-      return;
-    }
-    const answer = await vscode.window.showInformationMessage(
-      "Open a setup terminal with the install command for " +
-        missing.join(" and ") +
-        "? Review it and press Enter to run it.",
-      "Open Setup Terminal"
+  const dependencies = [
+    {
+      tool: "python3",
+      setting: "pythonPath",
+      path: pythonPath,
+      args: ["--version"],
+    },
+    { tool: "tmux", setting: "tmuxPath", path: tmuxPath, args: ["-V"] },
+  ];
+  const missingDependencies = async () => {
+    const status = await Promise.all(
+      dependencies.map(({ path, args }) => available(path(), args))
     );
-    if (answer === "Open Setup Terminal") {
-      const terminal = vscode.window.createTerminal({
-        name: "EverTerm Setup",
-        shellPath: "/bin/sh",
-        isTransient: true,
+    return dependencies.filter((_, index) => !status[index]);
+  };
+  const verifyDependencies = async () => {
+    const missing = await missingDependencies();
+    if (missing.length) {
+      void vscode.window.showWarningMessage(
+        "EverTerm still cannot run " +
+          missing.map(({ tool }) => tool).join(" and ") +
+          ". Check the setup output and executable settings."
+      );
+      return;
+    }
+    refresh();
+    void vscode.window.showInformationMessage(
+      "EverTerm dependencies are ready on this host."
+    );
+    if (setting("autoRestore", true)) void restore().catch(report);
+  };
+  let setupInProgress = false;
+  const setupDependencies = async () => {
+    if (setupInProgress) return;
+    setupInProgress = true;
+    try {
+      const missing = await missingDependencies();
+      if (!missing.length) {
+        void vscode.window.showInformationMessage(
+          "EverTerm found Python and tmux on this host."
+        );
+        return;
+      }
+      const broken = missing.find(({ setting, tool }) => {
+        const path = configuredPath(setting);
+        return path && path !== tool;
       });
-      terminal.show();
-      terminal.sendText(command, false);
+      if (broken) {
+        const action = await vscode.window.showWarningMessage(
+          "EverTerm could not run the executable configured in everterm." +
+            broken.setting +
+            ".",
+          "Open Settings"
+        );
+        if (action === "Open Settings") {
+          await vscode.commands.executeCommand(
+            "workbench.action.openSettings",
+            "everterm." + broken.setting
+          );
+        }
+        return;
+      }
+      const tools = missing.map(({ tool }) => tool);
+      const command = await installCommand(tools);
+      const choices = [];
+      if (userInstallSupported)
+        choices.push({
+          label: "Install for My User",
+          description:
+            "Downloads packages from conda-forge into EverTerm storage. No sudo.",
+        });
+      if (command)
+        choices.push({
+          label: "Install on This Host",
+          description: command,
+        });
+      if (!choices.length) {
+        void vscode.window.showWarningMessage(
+          "EverTerm has no installer for this host. Set the executable paths in EverTerm settings."
+        );
+        return;
+      }
+      const choice = await vscode.window.showQuickPick(choices, {
+        title: "Install " + tools.join(" and ") + " on " + hostname(),
+        placeHolder: "Choose who should have access to the installed tools",
+      });
+      if (choice?.label === "Install for My User") {
+        await vscode.window.withProgress(
+          {
+            location: vscode.ProgressLocation.Notification,
+            title: "EverTerm dependency setup",
+          },
+          (progress) =>
+            installForUser(toolsDir, tools, (message) =>
+              progress.report({ message })
+            )
+        );
+        await verifyDependencies();
+      } else if (choice?.label === "Install on This Host") {
+        const terminal = vscode.window.createTerminal({
+          name: "EverTerm Host Setup",
+          shellPath: "/bin/sh",
+          isTransient: true,
+        });
+        const status = await new Promise((resolve) => {
+          const listener = vscode.window.onDidCloseTerminal((closed) => {
+            if (closed !== terminal) return;
+            listener.dispose();
+            resolve(closed.exitStatus?.code);
+          });
+          terminal.show();
+          terminal.sendText(command + "; exit $?", true);
+        });
+        if (status === 0) await verifyDependencies();
+        else if (status !== undefined) {
+          void vscode.window.showWarningMessage(
+            "EverTerm host setup exited with code " + status + "."
+          );
+        }
+      }
+    } finally {
+      setupInProgress = false;
     }
   };
   const terminalPids = new Map();
