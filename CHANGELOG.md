@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.2
+
+- Kept restored tabs in session creation order when old tmux clients detach at different times.
+- Reused the first restored session when VS Code opens the default terminal during workspace startup.
+
 ## 0.7.1
 
 - Added user-local dependency installation without sudo and host installation through the system package manager.

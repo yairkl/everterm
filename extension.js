@@ -399,57 +399,82 @@ async function activate(context) {
   );
   let activeSessionWrite = Promise.resolve();
   let restoreInFlight;
-  const restore = () => {
+  let startupRestore;
+  const restore = (startup) => {
     if (restoreInFlight) return restoreInFlight;
     const opened = new Map();
     restoreInFlight = (async () => {
       const preferred = await readFile(activeSessionPath, "utf8").catch(
         () => undefined
       );
-      let pending;
-      for (let attempt = 0; attempt < 11; attempt++) {
-        const waiting = new Set();
-        const sessions = (await service.list()).sort(
-          (a, b) => a.created - b.created || a.order - b.order
-        );
+      const sessions = (await service.list()).sort(
+        (a, b) => a.created - b.created || a.order - b.order
+      );
+      // Wait for old clients before inserting tabs so a slow client cannot
+      // move a session behind tabs that happened to detach sooner.
+      for (let attempt = 0; attempt < 10; attempt++) {
         if (
-          sessions.some((session) => !session.attached && !terminalFor(session))
+          !sessions.some((session) => session.attached && !terminalFor(session))
         )
-          await ensurePython();
-        const byName = new Map(
-          sessions.map((session) => [session.name, session])
-        );
-        const open = (session, visiting = new Set()) => {
-          const openedTab = opened.get(session.name);
-          const existing =
-            terminalFor(session) ??
-            (vscode.window.terminals.includes(openedTab)
-              ? openedTab
-              : undefined);
-          if (existing || session.attached || visiting.has(session.name))
-            return existing;
-          visiting.add(session.name);
-          const parent = byName.get(session.parent);
-          const parentTerminal = parent && open(parent, visiting);
-          const terminal = vscode.window.createTerminal({
-            ...options(session.name, session.label),
-            ...(parentTerminal && { location: { parentTerminal } }),
-          });
-          opened.set(session.name, terminal);
-          return terminal;
-        };
-        for (const session of sessions) {
-          if ((pending && !pending.has(session.name)) || terminalFor(session))
-            continue;
-          if (session.attached) waiting.add(session.name);
-          else open(session);
-        }
-        // The old window can still be releasing its tmux client on reopen.
-        // Retry only those sessions, without taking over an attached client.
-        if (!waiting.size || attempt === 10) break;
-        pending = waiting;
+          break;
         await new Promise((resolve) => setTimeout(resolve, 500));
+        const latest = new Map(
+          (await service.list()).map((session) => [session.name, session])
+        );
+        for (let index = sessions.length - 1; index >= 0; index--) {
+          const current = latest.get(sessions[index].name);
+          if (current) sessions[index] = current;
+          else sessions.splice(index, 1);
+        }
       }
+      const first = sessions.find(
+        (session) => !session.attached && !terminalFor(session)
+      );
+      if (first) await ensurePython();
+
+      if (startup) startupRestore = undefined;
+      if (startup?.claim && first) {
+        // The editor can request a default profile to populate an empty
+        // terminal panel while the workspace is opening. Give that request
+        // the first surviving session and let the editor insert its tab.
+        const terminal = await new Promise((resolve) => {
+          const listener = vscode.window.onDidOpenTerminal((tab) => {
+            if (tab.creationOptions.env?.[marker] !== first.name) return;
+            clearTimeout(timeout);
+            listener.dispose();
+            resolve(tab);
+          });
+          const timeout = setTimeout(() => {
+            listener.dispose();
+            resolve(undefined);
+          }, 5000);
+          startup.claim(
+            new vscode.TerminalProfile(options(first.name, first.label))
+          );
+        });
+        if (terminal) opened.set(first.name, terminal);
+      } else {
+        startup?.claim?.();
+      }
+
+      const byName = new Map(
+        sessions.map((session) => [session.name, session])
+      );
+      const open = (session, visiting = new Set()) => {
+        const existing = terminalFor(session) ?? opened.get(session.name);
+        if (existing || session.attached || visiting.has(session.name))
+          return existing;
+        visiting.add(session.name);
+        const parent = byName.get(session.parent);
+        const parentTerminal = parent && open(parent, visiting);
+        const terminal = vscode.window.createTerminal({
+          ...options(session.name, session.label),
+          ...(parentTerminal && { location: { parentTerminal } }),
+        });
+        opened.set(session.name, terminal);
+        return terminal;
+      };
+      for (const session of sessions) open(session);
       const wasActive = opened.get(preferred);
       if (!wasActive) return;
       const restoredTabs = [...opened.values()];
@@ -464,6 +489,10 @@ async function activate(context) {
       )
         wasActive.show(true);
     })().finally(() => {
+      if (startupRestore === startup) {
+        startupRestore = undefined;
+        startup?.claim?.();
+      }
       restoreInFlight = undefined;
     });
     return restoreInFlight;
@@ -1044,6 +1073,17 @@ async function activate(context) {
     vscode.window.registerTerminalProfileProvider("everterm", {
       async provideTerminalProfile(token) {
         if (token?.isCancellationRequested) return;
+        if (
+          startupRestore &&
+          !startupRestore.claim &&
+          !vscode.window.terminals.length
+        ) {
+          const startup = startupRestore;
+          const profile = await new Promise((resolve) => {
+            startup.claim = resolve;
+          });
+          if (profile) return profile;
+        }
         const terminalOptions = await newOptions();
         const name = terminalOptions.env[marker];
         pendingFocus.set(
@@ -1057,7 +1097,7 @@ async function activate(context) {
     register("everterm.new", async () =>
       vscode.window.createTerminal(await newOptions()).show()
     ),
-    register("everterm.restore", restore),
+    register("everterm.restore", () => restore()),
     register("everterm.split", async () => {
       await ensurePython();
       const active = vscode.window.activeTerminal;
@@ -1193,7 +1233,10 @@ async function activate(context) {
     void trackPid(terminal).then(refresh, refresh);
 
   // Startup restore is independent of the editor's terminal persistence.
-  if (setting("autoRestore", true)) void restore().catch(report);
+  if (setting("autoRestore", true)) {
+    startupRestore = {};
+    void restore(startupRestore).catch(report);
+  }
 }
 
 async function deactivate() {

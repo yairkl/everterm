@@ -21,7 +21,7 @@ EverTerm checks the tools after setup. User-local installs persist across extens
 
 ## Recover and manage sessions
 
-- Reopen the same workspace to restore surviving sessions, their history, and live output. Managed splits restore together when both sessions are available.
+- Reopen the same workspace to restore surviving sessions, their history, and live output. Tabs restore in session creation order. Managed splits restore together when both sessions are available.
 - Open **Explorer → EverTerm Sessions** to focus, detach, rename, or terminate a session. A detached session keeps running. The terminal trash button ends an idle session and asks before ending one that may have work running.
 - If a dropped connection leaves a stale client attached, select **Move Session Here** and confirm. This detaches the old client while leaving its processes running.
 - Run **EverTerm: Manage Host Sessions** to find a session from another workspace, inspect its command and directory, or pin it. **Clean Up Detached Sessions** lets you select unpinned detached sessions and confirm termination.
@@ -67,3 +67,5 @@ Disable any preview installed under a previous extension ID. EverTerm can reopen
 EverTerm has no telemetry. History and session metadata stay on the workspace host. The terminal bridge includes code adapted from [Persisterm](https://github.com/MikeHolman/Persisterm), with its MIT license included in the package.
 
 For development, install Node.js 22, Python 3, tmux, and Vim, then run `npm ci` and `npm test`. See the [release guide](https://github.com/yairkl/everterm/blob/master/RELEASING.md) for the hooks, CI checks, and packaging workflow.
+
+On Linux with VS Code, Xvfb, and `unzip` installed, run `bash test/workspace-restore/everterm-restore-regression.sh` to reproduce workspace reopening with staggered tmux client disconnects.
