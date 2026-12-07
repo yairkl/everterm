@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.3
+
+- Preserved soft wraps in restored terminal output so long URLs and text stay intact when copied.
+
 ## 0.7.2
 
 - Kept restored tabs in session creation order when old tmux clients detach at different times.

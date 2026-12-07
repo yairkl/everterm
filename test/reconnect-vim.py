@@ -53,7 +53,11 @@ with tempfile.TemporaryDirectory() as temp:
     tmux("-f", str(ROOT / "tmux.conf"), "new-session", "-d", "-s", "vimtest",
          "-x", "80", "-y", "24", "/bin/bash", "--norc", "--noprofile")
     try:
-        tmux("send-keys", "-t", "vimtest:", "printf 'BASE-%s\\n' HISTORY", "Enter")
+        url = b"https://example.test/" + b"wrapped-link/" * 9 + b"end"
+        tmux("send-keys", "-t", "vimtest:",
+             "printf '%s%s%s\\n' https://example.test/ "
+             '"$(printf wrapped-link/%.0s {1..9})" end; '
+             "printf 'BASE-%s\\n' HISTORY", "Enter")
         await_pane(b"BASE-HISTORY")
         first, proc = attach(lock)
         try:
@@ -74,7 +78,9 @@ with tempfile.TemporaryDirectory() as temp:
         second, proc = attach(lock, 18, 60) if resize else attach(lock)
         try:
             data = read_until(second, lambda data: b"Unsaved draft" in data and f"\x1b[{row+1};{col+1}H".encode() in data)
-            assert b"BASE-HISTORY" in data.split(b"\x1b[?1049h", 1)[0], data
+            base_history = data.split(b"\x1b[?1049h", 1)[0]
+            assert b"BASE-HISTORY" in base_history, data
+            assert url in base_history, base_history
             time.sleep(.25)
             if resize:
                 assert tmux("display-message", "-p", "-t", "vimtest:",

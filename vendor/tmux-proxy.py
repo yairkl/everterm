@@ -154,7 +154,7 @@ def replay_history():
             # reappears when the user exits the app. (The old code mis-read the
             # no-"-a" capture as history and leaked the app's top lines.)
             base_cmd = tmux_base_cmd() + [
-                "capture-pane", "-e", "-p", "-a", "-t", args.session + ":"
+                "capture-pane", "-e", "-J", "-p", "-a", "-t", args.session + ":"
             ]
             base = subprocess.run(base_cmd, capture_output=True, text=True, timeout=5)
             if base.returncode == 0 and base.stdout:
@@ -196,17 +196,13 @@ def replay_history():
 
 
 def write_normal_snapshot(lines, state):
-    """Replay the captured grid, then position the cursor for live output."""
-    cursor_row = max(0, len(lines) - state["pane_height"]) + state["cursor_y"]
-    last_nonempty = next((i for i in range(len(lines) - 1, -1, -1) if lines[i]), 0)
-    last_row = max(cursor_row, last_nonempty)
-    sys.stdout.buffer.write(b"\r\n".join(lines[:last_row + 1]))
-    rows_up = last_row - cursor_row
-    if rows_up:
-        sys.stdout.buffer.write(b"\x1b[%dA" % rows_up)
-    sys.stdout.buffer.write(b"\x1b[0m\r")
-    if state["cursor_x"]:
-        sys.stdout.buffer.write(b"\x1b[%dC" % state["cursor_x"])
+    """Replay logical lines, letting the terminal wrap them at its own width."""
+    sys.stdout.buffer.write(b"\r\n".join(lines))
+    # The capture includes the full visible grid, including blank rows below
+    # the cursor. Use pane coordinates because one logical line can span rows.
+    sys.stdout.buffer.write(b"\x1b[0m\x1b[%d;%dH" % (
+        state["cursor_y"] + 1, state["cursor_x"] + 1
+    ))
     sys.stdout.buffer.flush()
 
 
@@ -218,15 +214,16 @@ class ControlSnapshot:
         self.replies = 0
         self.header = None
         self.lines = []
-        self.state = dict(pane_height=24, cursor_x=0, cursor_y=0)
+        self.state = dict(cursor_x=0, cursor_y=0)
         self.done = False
 
-    def request(self, fd):
+    def request(self, fd, cols, rows):
         # tmux executes the state and capture commands as one command list.
-        format_fields = "#{pane_height}|#{cursor_x}|#{cursor_y}"
+        format_fields = "#{cursor_x}|#{cursor_y}"
         os.write(fd, (
+            f"refresh-client -C {cols}x{rows} ; "
             f"display-message -p -t {self.pane} '{format_fields}' ; "
-            f"capture-pane -p -e -C -t {self.pane} -S -\n"
+            f"capture-pane -p -e -C -J -t {self.pane} -S -\n"
         ).encode())
 
     def accept(self, line):
@@ -246,13 +243,13 @@ class ControlSnapshot:
         if line.startswith(b"%error "):
             print("EverTerm could not replay terminal history.", file=sys.stderr)
             self.done = True
-        elif self.replies == 2 and self.lines:
+        elif self.replies == 3 and self.lines:
             try:
-                height, x, y = map(int, self.lines[0].split(b"|"))
-                self.state = dict(pane_height=height, cursor_x=x, cursor_y=y)
+                x, y = map(int, self.lines[0].split(b"|"))
+                self.state = dict(cursor_x=x, cursor_y=y)
             except ValueError:
                 pass
-        elif self.replies == 3:
+        elif self.replies == 4:
             write_normal_snapshot([unescape_output(row) for row in self.lines], self.state)
             self.done = True
         return True
@@ -263,7 +260,7 @@ class ControlSnapshot:
 def get_terminal_size():
     try:
         cols, rows = os.get_terminal_size(sys.stdout.fileno())
-        return cols, rows
+        return cols or 80, rows or 24
     except Exception:
         return 80, 24
 
@@ -330,14 +327,14 @@ def main():
     exiting = False
     line_buf = b""
 
-    # Snapshot on this client before resizing. Output before the snapshot
-    # is already in the captured grid, and subsequent frames stay live.
+    # Resize before taking the snapshot so tmux's cursor coordinates match
+    # the replayed grid. The ordered control connection keeps later output live.
     snapshot = ControlSnapshot(pane_id) if args.reattach and not alternate else None
-    if snapshot:
-        snapshot.request(master_fd)
-
     cols, rows = get_terminal_size()
-    os.write(master_fd, f"refresh-client -C {cols}x{rows}\n".encode())
+    if snapshot:
+        snapshot.request(master_fd, cols, rows)
+    else:
+        os.write(master_fd, f"refresh-client -C {cols}x{rows}\n".encode())
 
     # Handle SIGWINCH (terminal resize).
     def on_resize(signum, frame):
