@@ -279,7 +279,8 @@ async function activate(context) {
     if (terminal) knownSessions.set(terminal, session.name);
     return terminal;
   };
-  const label = ({ name, label }) => label || "tmux " + name.slice(-8);
+  const label = ({ name, label, debugTitle }) =>
+    label || debugTitle || "tmux " + name.slice(-8);
   const options = (name, displayName, startup) => ({
     name: label({ name, label: displayName }),
     shellPath: "/usr/bin/env",
@@ -299,6 +300,10 @@ async function activate(context) {
     ...(startup && { cwd: startup.cwd }),
     env: { [marker]: name, TMUX: null, TMUX_PANE: null },
     isTransient: true,
+  });
+  const restoredOptions = (session) => ({
+    ...options(session.name, label(session)),
+    ...(session.debugTitle && { iconPath: new vscode.ThemeIcon("debug") }),
   });
   const shellStartup = async () => {
     const shell = process.env.SHELL;
@@ -484,9 +489,7 @@ async function activate(context) {
             listener.dispose();
             resolve(undefined);
           }, 5000);
-          startup.claim(
-            new vscode.TerminalProfile(options(first.name, first.label))
-          );
+          startup.claim(new vscode.TerminalProfile(restoredOptions(first)));
         });
         if (terminal) opened.set(first.name, terminal);
       } else {
@@ -504,7 +507,7 @@ async function activate(context) {
         const parent = byName.get(session.parent);
         const parentTerminal = parent && open(parent, visiting);
         const terminal = vscode.window.createTerminal({
-          ...options(session.name, session.label),
+          ...restoredOptions(session),
           ...(parentTerminal && { location: { parentTerminal } }),
         });
         opened.set(session.name, terminal);
@@ -592,7 +595,9 @@ async function activate(context) {
             ? " · Created " + new Date(session.created).toLocaleString()
             : "");
         item.contextValue = "everterm" + location;
-        item.iconPath = new vscode.ThemeIcon("terminal");
+        item.iconPath = new vscode.ThemeIcon(
+          session.debugTitle ? "debug" : "terminal"
+        );
         item.command =
           location === "Elsewhere"
             ? {
@@ -641,9 +646,7 @@ async function activate(context) {
           (session) => session.name === current.name
         );
         if (!remaining || remaining.attached) continue;
-        vscode.window
-          .createTerminal(options(remaining.name, remaining.label))
-          .show();
+        vscode.window.createTerminal(restoredOptions(remaining)).show();
         refresh();
         return;
       }
@@ -652,7 +655,7 @@ async function activate(context) {
       );
       return;
     }
-    vscode.window.createTerminal(options(current.name, current.label)).show();
+    vscode.window.createTerminal(restoredOptions(current)).show();
   };
   const manageHost = async () => {
     const sessions = await service.list({ allWorkspaces: true });
@@ -723,9 +726,7 @@ async function activate(context) {
         (item) => item.name === session.name
       );
       if (current?.attached === 0)
-        vscode.window
-          .createTerminal(options(current.name, current.label))
-          .show();
+        vscode.window.createTerminal(restoredOptions(current)).show();
       else
         await vscode.window.showInformationMessage(
           "This session is no longer available to attach."
@@ -1034,6 +1035,15 @@ async function activate(context) {
       },
     }
   );
+  const rememberDebugTitle = async (pid, title) => {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      if (await service.recordDebugTitle(pid, title)) {
+        refresh();
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+  };
   const debugTracker = vscode.debug.registerDebugAdapterTrackerFactory(
     "debugpy",
     {
@@ -1059,6 +1069,14 @@ async function activate(context) {
               return;
             const pid = message.body?.shellProcessId;
             if (!message.success || !Number.isSafeInteger(pid)) return;
+            const displayTitle =
+              session.configuration.evertermBaseTitle ?? title;
+            void rememberDebugTitle(pid, displayTitle).catch((error) =>
+              console.warn(
+                "EverTerm could not save the debug terminal title",
+                error
+              )
+            );
             const terminals = vscode.window.terminals.filter(
               (terminal) => terminal.name === title
             );
@@ -1260,9 +1278,7 @@ async function activate(context) {
       const terminal = terminalFor(session);
       if (terminal) terminal.show();
       else if (!session.attached)
-        vscode.window
-          .createTerminal(options(session.name, session.label))
-          .show();
+        vscode.window.createTerminal(restoredOptions(session)).show();
       else
         await vscode.window.showInformationMessage(
           "This tmux session is attached elsewhere."

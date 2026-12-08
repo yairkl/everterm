@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.9
+
+- Restored debug launch names and the debug icon when reattaching to existing Python debug terminals.
+
 ## 0.7.8
 
 - Started fresh tmux panes with the editor-resolved environment, including terminal settings, extension contributions, and the configured locale.

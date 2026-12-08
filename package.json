@@ -2,7 +2,7 @@
   "name": "everterm",
   "displayName": "EverTerm",
   "description": "Persistent terminals for VS Code and Remote SSH. Reopen running shells, recover scrollback, and manage tmux sessions without leaving the editor.",
-  "version": "0.7.8",
+  "version": "0.7.9",
   "publisher": "yairkl",
   "license": "SEE LICENSE IN LICENSE",
   "icon": "media/everterm.png",

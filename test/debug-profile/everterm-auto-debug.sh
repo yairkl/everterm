@@ -15,6 +15,9 @@ echo '{"version":"0.2.0","configurations":[{"name":"Check F5","type":"debugpy","
 echo '{"security.workspace.trust.enabled":false,"workbench.startupEditor":"none","python.useEnvironmentsExtension":false,"terminal.integrated.env.linux":{"EVERTERM_DEBUG_ENV_PROBE":"configured"}}' > "$trial/user/User/settings.json"
 export TMUX_TMPDIR="$trial/sockets" SHELL=/bin/bash
 trap 'tmux -L vscode-native-tmux-v1 kill-server 2>/dev/null || true' EXIT
-timeout 60s xvfb-run -a code --wait --no-sandbox --disable-gpu --user-data-dir "$trial/user" --extensions-dir "$trial/ext" --extensionDevelopmentPath="$trial/extension" --extensionTestsPath="$trial/extension/test.cjs" "$trial/workspace" >"$trial/run.log" 2>&1 || { cat "$trial/run.log"; cat "$trial/extension/result"; exit 1; }
+for phase in 1 2; do
+  timeout 60s xvfb-run -a code --wait --no-sandbox --disable-gpu --user-data-dir "$trial/user" --extensions-dir "$trial/ext" --extensionDevelopmentPath="$trial/extension" --extensionTestsPath="$trial/extension/test.cjs" "$trial/workspace" >"$trial/run-$phase.log" 2>&1 || { cat "$trial/run-$phase.log"; cat "$trial/extension/result"; exit 1; }
+done
 cat "$trial/extension/result"
 grep -q '^PASS opt-out$' "$trial/extension/result"
+grep -q "^PASS restored debug name, icon, and pane PID$" "$trial/extension/result"

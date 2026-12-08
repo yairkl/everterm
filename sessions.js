@@ -101,6 +101,30 @@ function sessionService(
         Buffer.from(value).toString("base64")
       );
     },
+    async recordDebugTitle(pid, title) {
+      if (!Number.isSafeInteger(pid) || pid <= 0 || typeof title !== "string")
+        return;
+      const { stdout } = await run(
+        "list-sessions",
+        "-F",
+        "#{session_name}|#{@native_tmux_editor_pid}"
+      );
+      const match = stdout
+        .split("\n")
+        .map((line) => line.split("|"))
+        .find(([name, editorPid]) => valid(name) && Number(editorPid) === pid);
+      if (!match) return;
+      const display =
+        title.replace(/[\x00-\x1f\x7f]/g, " ").trim() || "Python Debugger";
+      await run(
+        "set-option",
+        "-t",
+        match[0] + ":",
+        "@native_tmux_debug_title",
+        Buffer.from(display, "utf8").toString("base64")
+      );
+      return true;
+    },
     async setPinned(name, pinned) {
       if (!managedName.test(name)) throw new Error("Invalid managed session.");
       await run(
@@ -117,7 +141,7 @@ function sessionService(
         ({ stdout: output } = await run(
           "list-sessions",
           "-F",
-          "#{session_name}|#{session_attached}|#{session_created}|#{@native_tmux_label}|#{@native_tmux_editor_pid}|#{session_last_attached}|#{NATIVE_TMUX_WORKSPACE_LABEL}|#{NATIVE_TMUX_SPLIT_PARENT}|#{@native_tmux_pinned}|#{session_id}|#{NATIVE_TMUX_LAUNCH_ORDER}"
+          "#{session_name}|#{session_attached}|#{session_created}|#{@native_tmux_label}|#{@native_tmux_editor_pid}|#{session_last_attached}|#{NATIVE_TMUX_WORKSPACE_LABEL}|#{NATIVE_TMUX_SPLIT_PARENT}|#{@native_tmux_pinned}|#{session_id}|#{NATIVE_TMUX_LAUNCH_ORDER}|#{@native_tmux_debug_title}"
         ));
       } catch (error) {
         if (
@@ -145,6 +169,7 @@ function sessionService(
             pinned,
             id,
             launchOrder,
+            debugTitle,
           ] = line.split("|");
           return {
             name,
@@ -153,6 +178,7 @@ function sessionService(
             created: Number(created) * 1000,
             order: Number(id?.slice(1)) || 0,
             launchOrder: Number(launchOrder) || undefined,
+            debugTitle: decodeMetadata(debugTitle),
             label: decodeMetadata(label),
             workspace: decodeMetadata(workspace),
             parent: managedName.test(parent ?? "") ? parent : undefined,
