@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.6
+
+- Started Bash as an interactive non-login shell so it reads `~/.bashrc` with shell integration on or off.
+
 ## 0.7.5
 
 - Refreshed Python Debugger’s no-config terminal environment in existing Bash sessions after reconnecting.

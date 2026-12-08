@@ -57,7 +57,7 @@ The automatic paths use EverTerm-managed tools when installed and otherwise fall
 | `everterm.zshShellIntegration`  | `true`  | Enable editor shell integration in new managed Zsh shells.                                                                   |
 | `everterm.fishShellIntegration` | `true`  | Enable editor shell integration in new managed Fish shells.                                                                  |
 
-Shell integration uses the editor’s scripts and respects its global toggle. Bash reloads editor connection, Git askpass, and Python Debugger’s no-config terminal environment at the next prompt after reconnecting. Press Enter at an existing prompt before using those tools. Existing shells retain their startup configuration.
+EverTerm starts Bash as an interactive non-login shell, which reads `~/.bashrc`. Shell integration uses the editor’s scripts and respects its global toggle. Bash reloads editor connection, Git askpass, and Python Debugger’s no-config terminal environment at the next prompt after reconnecting. Press Enter at an existing prompt before using those tools. Existing shells retain their startup configuration.
 
 ## Upgrade from earlier versions
 
@@ -72,3 +72,5 @@ For development, install Node.js 22, Python 3, tmux, and Vim, then run `npm ci` 
 On Linux with VS Code, Xvfb, and `unzip` installed, run `bash test/workspace-restore/everterm-restore-regression.sh` to reproduce workspace reopening with staggered tmux client disconnects.
 
 On Linux with Microsoft Python and Python Debugger installed, run `bash test/debug-profile/everterm-auto-debug.sh` to verify automatic F5 setup, legacy profile migration, custom profile preservation, and opt-out in an isolated VS Code instance.
+
+Run `bash test/bash-startup/everterm-bash-startup.sh` to check Bash startup with shell integration enabled and disabled in an isolated VS Code instance.

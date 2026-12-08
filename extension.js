@@ -299,11 +299,12 @@ async function activate(context) {
     const shell = process.env.SHELL;
     const kind = shell && basename(shell);
     if (!["bash", "zsh", "fish"].includes(kind)) return {};
+    const fallback = kind === "bash" ? { shellArgs: [shell, "-i"] } : {};
     const enabled = setting(kind + "ShellIntegration", true);
     const editorEnabled = vscode.workspace
       .getConfiguration("terminal.integrated")
       .get("shellIntegration.enabled");
-    if (!enabled || editorEnabled === false) return {};
+    if (!enabled || editorEnabled === false) return fallback;
     const directory = join(
       vscode.env.appRoot,
       "out/vs/workbench/contrib/terminal/common/scripts"
@@ -373,7 +374,7 @@ async function activate(context) {
     try {
       await access(script);
     } catch {
-      return {};
+      return fallback;
     }
     const rc = join(lockDir, "bashrc");
     await atomicWrite(
@@ -385,7 +386,7 @@ async function activate(context) {
         "  fi",
         "}",
         "VSCODE_INJECTION=1",
-        "VSCODE_SHELL_LOGIN=1",
+        "unset VSCODE_SHELL_LOGIN",
         "source " + quote(script),
         "PROMPT_COMMAND+=(native_tmux_refresh_editor)",
         "native_tmux_refresh_editor",
