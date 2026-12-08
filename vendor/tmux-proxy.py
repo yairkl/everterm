@@ -268,12 +268,21 @@ def get_terminal_size():
 # ── Main proxy ──────────────────────────────────────────────────────
 
 def refresh_editor_environment():
-    """Publish current editor socket/askpass paths for the Bash prompt hook."""
+    """Publish editor connection and debugger environment for the Bash prompt hook."""
     keys = (
         "VSCODE_IPC_HOOK_CLI", "VSCODE_GIT_IPC_HANDLE", "VSCODE_GIT_ASKPASS_NODE",
         "VSCODE_GIT_ASKPASS_MAIN", "VSCODE_GIT_ASKPASS_EXTRA_ARGS", "GIT_ASKPASS",
     )
     exports = [f"export {key}={shlex.quote(os.environ[key])}\n" for key in keys if key in os.environ]
+    bundled_debugpy = os.environ.get("BUNDLED_DEBUGPY_PATH")
+    adapter_endpoints = os.environ.get("VSCODE_DEBUGPY_ADAPTER_ENDPOINTS")
+    if bundled_debugpy and adapter_endpoints:
+        library = Path(bundled_debugpy)
+        if library.is_absolute() and library.parent.name == "libs":
+            scripts = str(library.parent.parent / "scripts" / "noConfigScripts")
+            if scripts in os.environ.get("PATH", "").split(os.pathsep):
+                exports.extend(debugpy_environment(scripts, bundled_debugpy, adapter_endpoints))
+
     destination = Path(args.lock + ".env")
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=destination.parent,
                                      prefix=".editor-env-", delete=False) as staged:
@@ -282,6 +291,29 @@ def refresh_editor_environment():
         os.replace(staged.name, destination)
     finally:
         Path(staged.name).unlink(missing_ok=True)
+
+
+def debugpy_environment(scripts, library, endpoints):
+    quoted = shlex.quote(scripts)
+    # Replace only the path entry we appended on an earlier connection.
+    # Retain the existing path and the debugger extension's append precedence.
+    return [
+        f"if [[ -n ${{_everterm_debugpy_scripts:-}} && $_everterm_debugpy_scripts != {quoted} ]]; then\n",
+        '  _everterm_path=":$PATH:"\n',
+        '  _everterm_path=${_everterm_path/":$_everterm_debugpy_scripts:"/:}\n',
+        '  PATH=${_everterm_path:1:${#_everterm_path}-2}\n',
+        '  unset _everterm_path _everterm_debugpy_scripts\n',
+        'fi\n',
+        f'case ":$PATH:" in *:{quoted}:*) ;;\n',
+        f'  *) export PATH="$PATH":{quoted}; _everterm_debugpy_scripts={quoted} ;;\n',
+        'esac\n',
+        f"export BUNDLED_DEBUGPY_PATH={shlex.quote(library)}\n",
+        f"export VSCODE_DEBUGPY_ADAPTER_ENDPOINTS={shlex.quote(endpoints)}\n",
+        *(
+            [f"export PYDEVD_DISABLE_FILE_VALIDATION={shlex.quote(os.environ['PYDEVD_DISABLE_FILE_VALIDATION'])}\n"]
+            if "PYDEVD_DISABLE_FILE_VALIDATION" in os.environ else []
+        ),
+    ]
 
 
 def main():

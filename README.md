@@ -57,7 +57,7 @@ The automatic paths use EverTerm-managed tools when installed and otherwise fall
 | `everterm.zshShellIntegration`  | `true`  | Enable editor shell integration in new managed Zsh shells.                                                                   |
 | `everterm.fishShellIntegration` | `true`  | Enable editor shell integration in new managed Fish shells.                                                                  |
 
-Shell integration uses the editor’s scripts and respects its global toggle. Bash reloads editor connection and Git askpass variables at the next prompt after reconnecting. Press Enter at an existing prompt before using those tools. Existing shells retain their startup configuration.
+Shell integration uses the editor’s scripts and respects its global toggle. Bash reloads editor connection, Git askpass, and Python Debugger’s no-config terminal environment at the next prompt after reconnecting. Press Enter at an existing prompt before using those tools. Existing shells retain their startup configuration.
 
 ## Upgrade from earlier versions
 

@@ -73,6 +73,20 @@ async function activate(context) {
       );
     }
   };
+  const prepareInteractiveTerminal = async () => {
+    await ensurePython();
+    // Let Python Debugger register its terminal environment before VS Code
+    // snapshots it for a new tab, including tabs restoring old tmux shells.
+    const debuggerExtension =
+      vscode.extensions.getExtension("ms-python.debugpy");
+    if (debuggerExtension && !debuggerExtension.isActive) {
+      await debuggerExtension
+        .activate()
+        .catch((error) =>
+          console.warn("EverTerm could not initialize Python Debugger", error)
+        );
+    }
+  };
   const config = context.asAbsolutePath("tmux.conf");
   const lockDir = join(homedir(), ".vscode-native-tmux-v1");
   const service = sessionService(
@@ -382,7 +396,7 @@ async function activate(context) {
   };
   const historyLimit = () => setting("historyLimit", 10000);
   const newOptions = async () => {
-    await ensurePython();
+    await prepareInteractiveTerminal();
     const active = vscode.window.activeTextEditor?.document.uri;
     const folder =
       (active && vscode.workspace.getWorkspaceFolder(active)) ?? folders?.[0];
@@ -430,7 +444,7 @@ async function activate(context) {
       const first = sessions.find(
         (session) => !session.attached && !terminalFor(session)
       );
-      if (first) await ensurePython();
+      if (first) await prepareInteractiveTerminal();
 
       if (startup) startupRestore = undefined;
       if (startup?.claim && first) {
@@ -585,7 +599,7 @@ async function activate(context) {
       local.show();
       return;
     }
-    await ensurePython();
+    await prepareInteractiveTerminal();
     if (current.attached) {
       const answer = await vscode.window.showWarningMessage(
         "Move " + label(current) + " into this window?",
@@ -682,7 +696,7 @@ async function activate(context) {
     if (action === "Move Session Here") await moveHere(session);
     if (action === "Focus Terminal") localTab.show();
     if (action === "Open Session") {
-      await ensurePython();
+      await prepareInteractiveTerminal();
       const current = (await service.list({ allWorkspaces: true })).find(
         (item) => item.name === session.name
       );
@@ -1169,7 +1183,7 @@ async function activate(context) {
     ),
     register("everterm.restore", () => restore()),
     register("everterm.split", async () => {
-      await ensurePython();
+      await prepareInteractiveTerminal();
       const active = vscode.window.activeTerminal;
       const parent =
         active &&
@@ -1211,7 +1225,7 @@ async function activate(context) {
     register("everterm.cleanHost", cleanHost),
     register("everterm.takeOver", moveHere),
     register("everterm.attach", async (item) => {
-      await ensurePython();
+      await prepareInteractiveTerminal();
       if (!item) return;
       const session = (await service.list()).find(
         (entry) => entry.name === item.name

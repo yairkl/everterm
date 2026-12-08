@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.5
+
+- Refreshed Python Debugger’s no-config terminal environment in existing Bash sessions after reconnecting.
+
 ## 0.7.4
 
 - Configured EverTerm automatically on the first integrated Python debug launch, with an opt-out and support for refreshing older workspace profiles.
