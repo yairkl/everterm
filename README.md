@@ -27,6 +27,8 @@ EverTerm checks the tools after setup. User-local installs persist across extens
 - Run **EverTerm: Manage Host Sessions** to find a session from another workspace, inspect its command and directory, or pin it. **Clean Up Detached Sessions** lets you select unpinned detached sessions and confirm termination.
 - Run **EverTerm: Split Active Terminal** to open a separate session in the active shell’s current directory.
 
+New terminals inherit the environment VS Code resolves for that terminal, including configured environment variables and extension contributions. tmux supplies its own terminal identifiers and capabilities. Reconnecting keeps the running shell’s exports and PATH changes.
+
 Sessions live on the host. Restarting tmux or the host ends the running processes. History comes from tmux’s retained output and is also subject to the editor’s scrollback limit.
 
 ## Debug Python in EverTerm
@@ -74,3 +76,5 @@ On Linux with VS Code, Xvfb, and `unzip` installed, run `bash test/workspace-res
 On Linux with Microsoft Python and Python Debugger installed, run `bash test/debug-profile/everterm-auto-debug.sh` to verify automatic F5 setup, legacy profile migration, custom profile preservation, and opt-out in an isolated VS Code instance.
 
 Run `bash test/bash-startup/everterm-bash-startup.sh` to check Bash startup with shell integration enabled and disabled in an isolated VS Code instance.
+
+Run `bash test/terminal-env/environment.sh` on Linux with Microsoft Python and Python Debugger installed to compare fresh terminal environments and verify that reconnect preserves PATH edits and exports.

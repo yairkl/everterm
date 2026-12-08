@@ -3,7 +3,7 @@
 const { execFile } = require("node:child_process");
 const { constants } = require("node:fs");
 const { access } = require("node:fs/promises");
-const { delimiter, join } = require("node:path");
+const { delimiter, isAbsolute, join } = require("node:path");
 const { promisify } = require("node:util");
 
 const exec = promisify(execFile);
@@ -15,6 +15,21 @@ async function available(executable, args) {
   } catch {
     return false;
   }
+}
+
+async function resolvePython(executable) {
+  const { stdout } = await exec(
+    executable,
+    [
+      "-c",
+      "import sys; assert sys.version_info.major == 3; print(sys.executable)",
+    ],
+    { timeout: 3000 }
+  );
+  const resolved = stdout.trim();
+  if (!isAbsolute(resolved))
+    throw new Error("Python did not return its executable path.");
+  return resolved;
 }
 
 async function findManager(platform, candidates) {
@@ -56,4 +71,4 @@ async function installCommand(
   return manager.command + " " + packages.join(" ");
 }
 
-module.exports = { available, installCommand };
+module.exports = { available, installCommand, resolvePython };

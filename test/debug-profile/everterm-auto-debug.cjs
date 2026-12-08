@@ -42,7 +42,14 @@ exports.run = async () => {
         () => fs.existsSync(filename),
         "debug program did not start for " + id
       );
-      const tmux = fs.readFileSync(filename, "utf8").split("\n")[1];
+      const [, tmux, pane, configured] = fs
+        .readFileSync(filename, "utf8")
+        .split("\n");
+      assert.equal(
+        configured,
+        "configured",
+        "debug target got the configured terminal environment"
+      );
       assert.equal(
         Boolean(tmux),
         expectedTmux,
@@ -54,9 +61,13 @@ exports.run = async () => {
         "debug run did not finish"
       );
       fs.appendFileSync(result, "PASS " + id + "\n");
+      return pane;
     };
     assert.equal(current(), undefined);
-    await run("first", true, true);
+    const first = await run("first", true, true);
+    await sleep(600);
+    assert.ok(first);
+    assert.equal(await run("idle-reuse", true), first);
     const generated = current();
     assert.ok(generated?.args[1].endsWith("automation-launcher.py"));
 

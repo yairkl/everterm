@@ -14,7 +14,7 @@ const {
 const { homedir, hostname } = require("node:os");
 const { basename, join } = require("node:path");
 const { sessionService, workspacePrefix } = require("./sessions");
-const { available, installCommand } = require("./runtime");
+const { available, installCommand, resolvePython } = require("./runtime");
 const {
   installedTool,
   installForUser,
@@ -65,10 +65,17 @@ async function activate(context) {
   };
   const tmuxPath = () => executable("tmuxPath", "tmux");
   const pythonPath = () => executable("pythonPath", "python3");
+  let bridgePython;
   const ensurePython = async () => {
-    if (!(await available(pythonPath(), ["--version"]))) {
+    try {
+      // Invoke the resolved interpreter directly so a PATH shim cannot
+      // mutate the editor terminal environment before the bridge reads it.
+      bridgePython = await resolvePython(pythonPath());
+    } catch (cause) {
       throw Object.assign(
-        new Error("Python 3 is unavailable. Check everterm.pythonPath."),
+        new Error("Python 3 is unavailable. Check everterm.pythonPath.", {
+          cause,
+        }),
         { code: "EVERTERM_PYTHON" }
       );
     }
@@ -87,15 +94,11 @@ async function activate(context) {
         );
     }
   };
-  const config = context.asAbsolutePath("tmux.conf");
   const lockDir = join(homedir(), ".vscode-native-tmux-v1");
   const service = sessionService(
     workspace.toString(),
     socket,
-    config,
     vscode.workspace.workspaceFile ? undefined : folders?.[0]?.uri.fsPath,
-    workspace.fsPath,
-    lockDir,
     tmuxPath
   );
   await mkdir(lockDir, { recursive: true, mode: 0o700 });
@@ -277,11 +280,11 @@ async function activate(context) {
     return terminal;
   };
   const label = ({ name, label }) => label || "tmux " + name.slice(-8);
-  const options = (name, displayName) => ({
+  const options = (name, displayName, startup) => ({
     name: label({ name, label: displayName }),
     shellPath: "/usr/bin/env",
     shellArgs: [
-      pythonPath(),
+      bridgePython,
       context.asAbsolutePath("vendor/tmux-proxy.py"),
       name,
       "--socket",
@@ -291,7 +294,9 @@ async function activate(context) {
       "--reattach",
       "--tmux-path",
       tmuxPath(),
+      ...(startup ? ["--create", JSON.stringify(startup)] : []),
     ],
+    ...(startup && { cwd: startup.cwd }),
     env: { [marker]: name, TMUX: null, TMUX_PANE: null },
     isTransient: true,
   });
@@ -395,18 +400,32 @@ async function activate(context) {
     );
     return { shellArgs: [shell, "--rcfile", rc, "-i"] };
   };
-  const historyLimit = () => setting("historyLimit", 10000);
+  let latestLaunchOrder = 0;
+  const newTerminalOptions = async (cwd, parent) => {
+    const name =
+      workspacePrefix(workspace.toString()) + randomUUID().replaceAll("-", "");
+    const limit = setting("historyLimit", 10000);
+    const order = (latestLaunchOrder = Math.max(
+      Date.now(),
+      latestLaunchOrder + 1
+    ));
+    return options(name, undefined, {
+      cwd,
+      parent,
+      workspace: workspace.fsPath,
+      order,
+      historyLimit: Number.isInteger(limit)
+        ? Math.max(0, Math.min(limit, 100000))
+        : 10000,
+      ...(await shellStartup()),
+    });
+  };
   const newOptions = async () => {
     await prepareInteractiveTerminal();
     const active = vscode.window.activeTextEditor?.document.uri;
     const folder =
       (active && vscode.workspace.getWorkspaceFolder(active)) ?? folders?.[0];
-    return options(
-      await service.create(folder?.uri.fsPath ?? homedir(), {
-        ...(await shellStartup()),
-        historyLimit: historyLimit(),
-      })
-    );
+    return newTerminalOptions(folder?.uri.fsPath ?? homedir());
   };
   const activeSessionPath = join(
     lockDir,
@@ -423,7 +442,9 @@ async function activate(context) {
         () => undefined
       );
       const sessions = (await service.list()).sort(
-        (a, b) => a.created - b.created || a.order - b.order
+        (a, b) =>
+          (a.launchOrder || a.created) - (b.launchOrder || b.created) ||
+          a.order - b.order
       );
       // Wait for old clients before inserting tabs so a slow client cannot
       // move a session behind tabs that happened to detach sooner.
@@ -811,7 +832,10 @@ async function activate(context) {
     if (force) await ensurePython();
     else {
       const [hasPython, hasTmux] = await Promise.all([
-        available(pythonPath(), ["--version"]),
+        ensurePython().then(
+          () => true,
+          () => false
+        ),
         available(tmuxPath(), ["-V"]),
       ]);
       if (!hasPython || !hasTmux) return false;
@@ -839,7 +863,7 @@ async function activate(context) {
     const profile = {
       path: "/usr/bin/env",
       args: [
-        pythonPath(),
+        bridgePython,
         stableLauncher,
         workspacePrefix(workspace.toString()),
         socket,
@@ -919,7 +943,7 @@ async function activate(context) {
     const profile = {
       path: "/usr/bin/env",
       args: [
-        pythonPath(),
+        bridgePython,
         stableLauncher,
         "folder:${workspaceFolder}",
         socket,
@@ -1198,15 +1222,11 @@ async function activate(context) {
         return;
       }
       const { cwd } = await service.paneDetails(parent.name);
-      const name = await service.create(cwd, {
-        ...(await shellStartup()),
-        parent: parent.name,
-        historyLimit: historyLimit(),
-      });
+      const terminalOptions = await newTerminalOptions(cwd, parent.name);
       const location = vscode.window.terminals.includes(active)
         ? { parentTerminal: active }
         : undefined;
-      vscode.window.createTerminal({ ...options(name), location }).show();
+      vscode.window.createTerminal({ ...terminalOptions, location }).show();
     }),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (

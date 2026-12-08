@@ -5,26 +5,35 @@ const { execFileSync } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
 const { join } = require("node:path");
 const { test } = require("node:test");
-const { sessionService } = require("../sessions");
+const { sessionService, workspacePrefix } = require("../sessions");
 
 test("host management can find an old workspace without changing normal restore scope", async () => {
   const socket = "native-test-" + randomUUID();
   const config = join(__dirname, "../tmux.conf");
-  const one = sessionService(
-    "workspace-a",
-    socket,
-    config,
-    undefined,
-    "Project α"
-  );
-  const two = sessionService(
-    "workspace-b",
-    socket,
-    config,
-    undefined,
-    "Project β"
-  );
-  const original = await one.create("/tmp", { historyLimit: 321 });
+  const one = sessionService("workspace-a", socket);
+  const two = sessionService("workspace-b", socket);
+  const createFixture = (identity, workspace) => {
+    const name = workspacePrefix(identity) + randomUUID().replaceAll("-", "");
+    execFileSync("tmux", [
+      "-L",
+      socket,
+      "-f",
+      config,
+      "new-session",
+      "-d",
+      "-s",
+      name,
+      "-c",
+      "/tmp",
+      "-e",
+      "NATIVE_TMUX_WORKSPACE_LABEL=" +
+        Buffer.from(workspace).toString("base64"),
+      "/bin/sh",
+      "-i",
+    ]);
+    return name;
+  };
+  const original = createFixture("workspace-a", "Project α");
   try {
     assert.deepEqual(await two.list(), []);
     const [found] = await two.list({ allWorkspaces: true });
@@ -33,20 +42,6 @@ test("host management can find an old workspace without changing normal restore 
     const details = await two.paneDetails(found.name);
     assert.ok(details.cwd.startsWith("/"));
     assert.ok(details.command);
-    const history = execFileSync(
-      "tmux",
-      [
-        "-L",
-        socket,
-        "display-message",
-        "-p",
-        "-t",
-        original + ":",
-        "#{history_limit}",
-      ],
-      { encoding: "utf8" }
-    ).trim();
-    assert.equal(history, "321");
     await two.setPinned(original, true);
     assert.equal((await two.list({ allWorkspaces: true }))[0].pinned, true);
     assert.equal(
@@ -57,7 +52,7 @@ test("host management can find an old workspace without changing normal restore 
     await assert.rejects(two.stop(original), /does not belong/);
   } finally {
     // Keep a second session alive so the post-termination check can query tmux.
-    const sentinel = await two.create("/tmp");
+    const sentinel = createFixture("workspace-b", "Project β");
     try {
       assert.equal(await two.stop(original, { allWorkspaces: true }), true);
     } finally {

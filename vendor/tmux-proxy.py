@@ -20,10 +20,13 @@ import subprocess
 import time
 import re
 import argparse
+import json
 import shlex
 import tempfile
 from pathlib import Path
 import fcntl
+
+from pane_launch import create_session
 
 # ── CLI ─────────────────────────────────────────────────────────────
 
@@ -35,6 +38,7 @@ parser.add_argument("--config", default="", help="tmux config file path")
 parser.add_argument("--reattach", action="store_true", help="replay scrollback history first")
 parser.add_argument("--lock", required=True)
 parser.add_argument("--debug-terminal", action="store_true")
+parser.add_argument("--create", type=json.loads)
 args = parser.parse_args()
 
 # ── Helpers ─────────────────────────────────────────────────────────
@@ -327,6 +331,9 @@ def main():
         refresh_editor_environment()
     except OSError as error:
         print(f"EverTerm could not refresh editor environment: {error}", file=sys.stderr)
+    if args.create:
+        create_session(tmux_base_cmd(), args.session, args.lock, args.create, os.environ)
+
     pane_info = subprocess.check_output(
         tmux_base_cmd() + [
             "display-message", "-p", "-t", args.session + ":",

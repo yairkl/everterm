@@ -1,16 +1,11 @@
 "use strict";
 
 const { execFile } = require("node:child_process");
-const { createHash, randomUUID } = require("node:crypto");
-const { join } = require("node:path");
+const { createHash } = require("node:crypto");
 const { promisify } = require("node:util");
 
 const exec = promisify(execFile);
 const managedName = /^native-[0-9a-f]{24}-[0-9a-f]{32}$/;
-
-function encodeMetadata(value) {
-  return Buffer.from(value).toString("base64");
-}
 
 function decodeMetadata(value) {
   return value ? Buffer.from(value, "base64").toString() : undefined;
@@ -27,10 +22,7 @@ function workspacePrefix(identity) {
 function sessionService(
   identity,
   socket,
-  config,
   folderIdentity,
-  workspaceLabel,
-  lockDir,
   tmuxPath = () => "tmux"
 ) {
   const prefix = workspacePrefix(identity);
@@ -93,56 +85,6 @@ function sessionService(
   }
 
   return {
-    async create(
-      cwd,
-      {
-        shellArgs = [],
-        shellEnvironment = {},
-        parent,
-        historyLimit = 10000,
-      } = {}
-    ) {
-      const name = prefix + randomUUID().replaceAll("-", "");
-      if (parent && !valid(parent))
-        throw new Error("Split parent is outside this workspace.");
-      const metadata = [
-        "-e",
-        "NATIVE_TMUX_WORKSPACE_LABEL=" +
-          encodeMetadata(workspaceLabel ?? folderIdentity ?? cwd),
-      ];
-      if (lockDir)
-        metadata.push(
-          "-e",
-          "NATIVE_TMUX_ENV_FILE=" + join(lockDir, name + ".env")
-        );
-      for (const [key, value] of Object.entries(shellEnvironment)) {
-        metadata.push("-e", key + "=" + value);
-      }
-      if (parent) metadata.push("-e", "NATIVE_TMUX_SPLIT_PARENT=" + parent);
-      const lines = Number.isInteger(historyLimit)
-        ? Math.max(0, Math.min(historyLimit, 100000))
-        : 10000;
-      await run(
-        "-f",
-        config,
-        "start-server",
-        ";",
-        "set-option",
-        "-gw",
-        "history-limit",
-        String(lines),
-        ";",
-        "new-session",
-        "-d",
-        "-s",
-        name,
-        "-c",
-        cwd,
-        ...metadata,
-        ...shellArgs
-      );
-      return name;
-    },
     async rename(name, value) {
       if (!valid(name))
         throw new Error("Session does not belong to this workspace.");
@@ -175,7 +117,7 @@ function sessionService(
         ({ stdout: output } = await run(
           "list-sessions",
           "-F",
-          "#{session_name}|#{session_attached}|#{session_created}|#{@native_tmux_label}|#{@native_tmux_editor_pid}|#{session_last_attached}|#{NATIVE_TMUX_WORKSPACE_LABEL}|#{NATIVE_TMUX_SPLIT_PARENT}|#{@native_tmux_pinned}|#{session_id}"
+          "#{session_name}|#{session_attached}|#{session_created}|#{@native_tmux_label}|#{@native_tmux_editor_pid}|#{session_last_attached}|#{NATIVE_TMUX_WORKSPACE_LABEL}|#{NATIVE_TMUX_SPLIT_PARENT}|#{@native_tmux_pinned}|#{session_id}|#{NATIVE_TMUX_LAUNCH_ORDER}"
         ));
       } catch (error) {
         if (
@@ -202,6 +144,7 @@ function sessionService(
             parent,
             pinned,
             id,
+            launchOrder,
           ] = line.split("|");
           return {
             name,
@@ -209,6 +152,7 @@ function sessionService(
             pinned: pinned === "1",
             created: Number(created) * 1000,
             order: Number(id?.slice(1)) || 0,
+            launchOrder: Number(launchOrder) || undefined,
             label: decodeMetadata(label),
             workspace: decodeMetadata(workspace),
             parent: managedName.test(parent ?? "") ? parent : undefined,

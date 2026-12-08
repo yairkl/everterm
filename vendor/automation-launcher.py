@@ -1,7 +1,6 @@
 """Launch interactive automation terminals in a managed tmux session."""
 
 import argparse
-import base64
 import hashlib
 import re
 import os
@@ -9,6 +8,8 @@ from pathlib import Path
 import subprocess
 import sys
 import uuid
+
+from pane_launch import create_session
 
 
 def main():
@@ -34,17 +35,15 @@ def main():
         raise ValueError("Invalid workspace session prefix")
     session = prefix + uuid.uuid4().hex
     workspace = folder if args.prefix.startswith("folder:") else os.getcwd()
-    workspace_label = base64.b64encode(os.fsencode(workspace)).decode("ascii")
     env = dict(os.environ)
     env.pop("TMUX", None)
     env.pop("TMUX_PANE", None)
-    subprocess.run(
-        [args.tmux_path, "-L", args.socket, "-f", str(directory.parent / "tmux.conf"),
-         "new-session", "-d", "-s", session, "-c", os.getcwd(),
-         "-e", "SHELL=" + args.shell,
-         "-e", "NATIVE_TMUX_WORKSPACE_LABEL=" + workspace_label, args.shell],
-        env=env,
-        check=True,
+    create_session(
+        [args.tmux_path, "-L", args.socket],
+        session,
+        Path(args.lock_dir) / session,
+        {"workspace": workspace, "shellArgs": [args.shell]},
+        env,
     )
     subprocess.run(
         [args.tmux_path, "-L", args.socket, "set-option", "-t", session + ":",

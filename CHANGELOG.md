@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.8
+
+- Started fresh tmux panes with the editor-resolved environment, including terminal settings, extension contributions, and the configured locale.
+- Preserved live shell exports and PATH changes on reattach and kept tab ordering when new panes start concurrently.
+
 ## 0.7.7
 
 - Restored the terminal tab’s working-directory hint immediately on reconnect.
