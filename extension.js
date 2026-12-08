@@ -588,7 +588,9 @@ async function activate(context) {
         const location = state(session);
         const item = new vscode.TreeItem(label(session));
         item.id = session.name;
-        item.description = descriptions[location];
+        item.description = [session.foreground, descriptions[location]]
+          .filter(Boolean)
+          .join(" · ");
         item.tooltip =
           descriptions[location] +
           (session.created
@@ -1035,9 +1037,14 @@ async function activate(context) {
       },
     }
   );
-  const rememberDebugTitle = async (pid, title) => {
+  const rememberDebugTitle = async (pid, title, terminal) => {
     for (let attempt = 0; attempt < 10; attempt++) {
-      if (await service.recordDebugTitle(pid, title)) {
+      const name = await service.recordDebugTitle(pid, title);
+      if (name) {
+        if (terminal && vscode.window.terminals.includes(terminal)) {
+          knownSessions.set(terminal, name);
+          void updateForeground();
+        }
         refresh();
         return;
       }
@@ -1069,16 +1076,20 @@ async function activate(context) {
               return;
             const pid = message.body?.shellProcessId;
             if (!message.success || !Number.isSafeInteger(pid)) return;
+            const terminals = vscode.window.terminals.filter(
+              (terminal) => terminal.name === title
+            );
             const displayTitle =
               session.configuration.evertermBaseTitle ?? title;
-            void rememberDebugTitle(pid, displayTitle).catch((error) =>
+            void rememberDebugTitle(
+              pid,
+              displayTitle,
+              terminals.length === 1 ? terminals[0] : undefined
+            ).catch((error) =>
               console.warn(
                 "EverTerm could not save the debug terminal title",
                 error
               )
-            );
-            const terminals = vscode.window.terminals.filter(
-              (terminal) => terminal.name === title
             );
             if (terminals.length === 1) {
               terminalPids.set(terminals[0], pid);
@@ -1134,10 +1145,52 @@ async function activate(context) {
       );
     }
   };
+  const foregroundStatus = vscode.window.createStatusBarItem(
+    "everterm.foregroundProcess",
+    vscode.StatusBarAlignment.Left
+  );
+  foregroundStatus.name = "EverTerm Foreground Process";
+  foregroundStatus.command = "everterm.sessions.focus";
+
+  let readingForeground = false;
+  const updateForeground = async () => {
+    if (readingForeground) return;
+    const terminal = vscode.window.activeTerminal;
+    const name =
+      terminal?.creationOptions.env?.[marker] ?? knownSessions.get(terminal);
+    if (!name || !setting("showForegroundProcess", true)) {
+      foregroundStatus.hide();
+      return;
+    }
+    readingForeground = true;
+    try {
+      const { foreground } = await service.paneDetails(name);
+      if (
+        terminal !== vscode.window.activeTerminal ||
+        !setting("showForegroundProcess", true)
+      )
+        return;
+      if (!foreground) {
+        foregroundStatus.hide();
+        return;
+      }
+      foregroundStatus.text =
+        "$(terminal) " + foreground.replace(/[^\p{L}\p{N}_.+-]/gu, "�");
+      foregroundStatus.tooltip =
+        "EverTerm foreground process in " + terminal.name;
+      foregroundStatus.show();
+    } catch {
+      foregroundStatus.hide();
+    } finally {
+      readingForeground = false;
+    }
+  };
   const poll = setInterval(() => {
     if (view.visible) refresh();
-  }, 5000);
+    void updateForeground();
+  }, 1500);
   context.subscriptions.push(
+    foregroundStatus,
     changed,
     view,
     debugTerminals,
@@ -1161,6 +1214,8 @@ async function activate(context) {
     }),
     vscode.window.onDidOpenTerminal(focusNewProfileTerminal),
     vscode.window.onDidChangeActiveTerminal((terminal) => {
+      foregroundStatus.hide();
+      void updateForeground();
       if (!terminal || restoreInFlight) return;
       const name =
         terminal.creationOptions.env?.[marker] ?? knownSessions.get(terminal);
@@ -1247,6 +1302,8 @@ async function activate(context) {
       vscode.window.createTerminal({ ...terminalOptions, location }).show();
     }),
     vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration("everterm.showForegroundProcess"))
+        void updateForeground();
       if (
         event.affectsConfiguration("everterm.autoDebugTerminals") &&
         !autoDebugEnabled()

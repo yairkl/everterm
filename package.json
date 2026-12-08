@@ -2,7 +2,7 @@
   "name": "everterm",
   "displayName": "EverTerm",
   "description": "Persistent terminals for VS Code and Remote SSH. Reopen running shells, recover scrollback, and manage tmux sessions without leaving the editor.",
-  "version": "0.7.9",
+  "version": "0.7.10",
   "publisher": "yairkl",
   "license": "SEE LICENSE IN LICENSE",
   "icon": "media/everterm.png",
@@ -208,6 +208,11 @@
           "default": true,
           "scope": "machine-overridable",
           "description": "Configure EverTerm automatically on the first integrated Python debug launch when no custom automation profile is set."
+        },
+        "everterm.showForegroundProcess": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the active EverTerm terminal's foreground process in the status bar."
         },
         "everterm.autoRestore": {
           "type": "boolean",

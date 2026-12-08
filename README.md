@@ -22,9 +22,10 @@ EverTerm checks the tools after setup. User-local installs persist across extens
 ## Recover and manage sessions
 
 - Reopen the same workspace to restore surviving sessions, their history, and live output. Tabs restore in session creation order and report the pane’s current working directory. Managed splits restore together when both sessions are available.
-- Open **Explorer → EverTerm Sessions** to focus, detach, rename, or terminate a session. A detached session keeps running. The terminal trash button ends an idle session and asks before ending one that may have work running.
+- Open **Explorer → EverTerm Sessions** to see foreground processes and to focus, detach, rename, or terminate a session. A detached session keeps running. The terminal trash button ends an idle session and asks before ending one that may have work running.
 - If a dropped connection leaves a stale client attached, select **Move Session Here** and confirm. This detaches the old client while leaving its processes running.
 - Run **EverTerm: Manage Host Sessions** to find a session from another workspace, inspect its command and directory, or pin it. **Clean Up Detached Sessions** lets you select unpinned detached sessions and confirm termination.
+- The status bar shows the foreground process for the active EverTerm terminal. Click it to open EverTerm Sessions.
 - Run **EverTerm: Split Active Terminal** to open a separate session in the active shell’s current directory.
 
 New terminals inherit the environment VS Code resolves for that terminal, including configured environment variables and extension contributions. tmux supplies its own terminal identifiers and capabilities. Reconnecting keeps the running shell’s exports and PATH changes.
@@ -47,17 +48,18 @@ To configure a Linux SSH host for single-folder workspaces, run **EverTerm: Enab
 
 The automatic paths use EverTerm-managed tools when installed and otherwise fall back to `python3` and `tmux` on PATH. Set executable paths in User Settings for local workspaces or Remote Settings for the SSH host. Use a name available on that host’s PATH or an absolute path. EverTerm updates workspace automation profiles on the next integrated Python debug launch. If you installed a host profile manually, rerun **Enable Debug Terminals on This Host** after changing either path.
 
-| Setting                         | Default | Effect                                                                                                                       |
-| ------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `everterm.pythonPath`           | Auto    | Python 3 executable on the workspace host.                                                                                   |
-| `everterm.tmuxPath`             | Auto    | tmux executable on the workspace host.                                                                                       |
-| `everterm.autoDebugTerminals`   | `true`  | Set up EverTerm for integrated Python debugging on first launch.                                                             |
-| `everterm.autoRestore`          | `true`  | Reopen surviving sessions when the workspace opens.                                                                          |
-| `everterm.historyLimit`         | `10000` | History rows retained by new interactive sessions, from 0 to 100,000.                                                        |
-| `everterm.terminateOnClose`     | `true`  | End idle sessions on explicit tab close and ask about sessions with possible running work. Set to `false` to detach instead. |
-| `everterm.bashShellIntegration` | `true`  | Enable editor shell integration in new managed Bash shells.                                                                  |
-| `everterm.zshShellIntegration`  | `true`  | Enable editor shell integration in new managed Zsh shells.                                                                   |
-| `everterm.fishShellIntegration` | `true`  | Enable editor shell integration in new managed Fish shells.                                                                  |
+| Setting                          | Default | Effect                                                                                                                       |
+| -------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `everterm.pythonPath`            | Auto    | Python 3 executable on the workspace host.                                                                                   |
+| `everterm.tmuxPath`              | Auto    | tmux executable on the workspace host.                                                                                       |
+| `everterm.autoDebugTerminals`    | `true`  | Set up EverTerm for integrated Python debugging on first launch.                                                             |
+| `everterm.showForegroundProcess` | `true`  | Show the active EverTerm terminal’s foreground process in the status bar.                                                    |
+| `everterm.autoRestore`           | `true`  | Reopen surviving sessions when the workspace opens.                                                                          |
+| `everterm.historyLimit`          | `10000` | History rows retained by new interactive sessions, from 0 to 100,000.                                                        |
+| `everterm.terminateOnClose`      | `true`  | End idle sessions on explicit tab close and ask about sessions with possible running work. Set to `false` to detach instead. |
+| `everterm.bashShellIntegration`  | `true`  | Enable editor shell integration in new managed Bash shells.                                                                  |
+| `everterm.zshShellIntegration`   | `true`  | Enable editor shell integration in new managed Zsh shells.                                                                   |
+| `everterm.fishShellIntegration`  | `true`  | Enable editor shell integration in new managed Fish shells.                                                                  |
 
 EverTerm starts Bash as an interactive non-login shell, which reads `~/.bashrc`. Shell integration uses the editor’s scripts and respects its global toggle. Bash reloads editor connection, Git askpass, and Python Debugger’s no-config terminal environment at the next prompt after reconnecting. Press Enter at an existing prompt before using those tools. Existing shells retain their startup configuration.
 

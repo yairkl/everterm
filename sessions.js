@@ -19,6 +19,21 @@ function workspacePrefix(identity) {
   );
 }
 
+const shellCommands = new Set([
+  "ash",
+  "bash",
+  "dash",
+  "fish",
+  "ksh",
+  "sh",
+  "tcsh",
+  "zsh",
+]);
+
+function foregroundProcess(command) {
+  return command && !shellCommands.has(command) ? command : undefined;
+}
+
 function sessionService(
   identity,
   socket,
@@ -123,7 +138,7 @@ function sessionService(
         "@native_tmux_debug_title",
         Buffer.from(display, "utf8").toString("base64")
       );
-      return true;
+      return match[0];
     },
     async setPinned(name, pinned) {
       if (!managedName.test(name)) throw new Error("Invalid managed session.");
@@ -141,7 +156,7 @@ function sessionService(
         ({ stdout: output } = await run(
           "list-sessions",
           "-F",
-          "#{session_name}|#{session_attached}|#{session_created}|#{@native_tmux_label}|#{@native_tmux_editor_pid}|#{session_last_attached}|#{NATIVE_TMUX_WORKSPACE_LABEL}|#{NATIVE_TMUX_SPLIT_PARENT}|#{@native_tmux_pinned}|#{session_id}|#{NATIVE_TMUX_LAUNCH_ORDER}|#{@native_tmux_debug_title}"
+          "#{session_name}|#{session_attached}|#{session_created}|#{@native_tmux_label}|#{@native_tmux_editor_pid}|#{session_last_attached}|#{NATIVE_TMUX_WORKSPACE_LABEL}|#{NATIVE_TMUX_SPLIT_PARENT}|#{@native_tmux_pinned}|#{session_id}|#{NATIVE_TMUX_LAUNCH_ORDER}|#{@native_tmux_debug_title}|#{pane_current_command}"
         ));
       } catch (error) {
         if (
@@ -170,6 +185,7 @@ function sessionService(
             id,
             launchOrder,
             debugTitle,
+            command,
           ] = line.split("|");
           return {
             name,
@@ -179,6 +195,7 @@ function sessionService(
             order: Number(id?.slice(1)) || 0,
             launchOrder: Number(launchOrder) || undefined,
             debugTitle: decodeMetadata(debugTitle),
+            foreground: foregroundProcess(command),
             label: decodeMetadata(label),
             workspace: decodeMetadata(workspace),
             parent: managedName.test(parent ?? "") ? parent : undefined,
@@ -202,8 +219,10 @@ function sessionService(
         "#{pane_current_command}|#{pane_current_path}"
       );
       const newline = stdout.indexOf("|");
+      const command = stdout.slice(0, newline);
       return {
-        command: stdout.slice(0, newline),
+        command,
+        foreground: foregroundProcess(command),
         cwd: stdout.slice(newline + 1).trimEnd(),
       };
     },

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.10
+
+- Show the foreground process in EverTerm Sessions and in the status bar for the active managed terminal, including after reconnecting.
+
 ## 0.7.9
 
 - Restored debug launch names and the debug icon when reattaching to existing Python debug terminals.
