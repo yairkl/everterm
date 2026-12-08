@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.7
+
+- Restored the terminal tab’s working-directory hint immediately on reconnect.
+
 ## 0.7.6
 
 - Started Bash as an interactive non-login shell so it reads `~/.bashrc` with shell integration on or off.

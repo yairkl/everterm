@@ -26,6 +26,48 @@ const rows = () =>
     .split("\n")
     .sort();
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function terminalTabText() {
+  const port = Number(
+    fs
+      .readFileSync(path.join(__dirname, "../user/DevToolsActivePort"), "utf8")
+      .split("\n")[0]
+  );
+  assert.ok(port, "local renderer test endpoint");
+  const targets = await (
+    await fetch("http://127.0.0.1:" + port + "/json/list")
+  ).json();
+  const renderer = targets.find(({ url }) => url.includes("workbench.html"));
+  assert.ok(renderer, "VS Code renderer");
+  const socket = new WebSocket(renderer.webSocketDebuggerUrl);
+  try {
+    return await new Promise((resolve, reject) => {
+      socket.addEventListener("error", reject, { once: true });
+      socket.addEventListener(
+        "open",
+        () =>
+          socket.send(
+            JSON.stringify({
+              id: 1,
+              method: "Runtime.evaluate",
+              params: {
+                expression:
+                  "Array.from(document.querySelectorAll('.terminal-tabs-entry'), t => t.textContent)",
+                returnByValue: true,
+              },
+            })
+          ),
+        { once: true }
+      );
+      socket.addEventListener("message", ({ data }) => {
+        const reply = JSON.parse(data);
+        if (reply.id === 1) resolve(reply.result?.result?.value);
+      });
+    });
+  } finally {
+    socket.close();
+  }
+}
+
 exports.run = async () => {
   try {
     await vscode.extensions.getExtension("yairkl.everterm").activate();
@@ -36,9 +78,25 @@ exports.run = async () => {
         await vscode.commands.executeCommand("everterm.new");
       await pause(1600);
       assert.equal(tabs().length, 3);
+      const cwd = path.join(
+        vscode.workspace.workspaceFolders[0].uri.fsPath,
+        "subdir with spaces;more"
+      );
+      fs.mkdirSync(cwd);
+      const first = vscode.window.terminals.find(
+        (t) => t.creationOptions.env?.[marker] === tabs()[0]
+      );
+      first.sendText("cd -- " + "'" + cwd + "'");
+      for (
+        let attempt = 0;
+        attempt < 30 && first.shellIntegration?.cwd?.fsPath !== cwd;
+        attempt++
+      )
+        await pause(100);
+      assert.equal(first.shellIntegration?.cwd?.fsPath, cwd);
       fs.writeFileSync(
         result,
-        JSON.stringify({ tabs: tabs(), rows: rows() }) + "\n"
+        JSON.stringify({ tabs: tabs(), rows: rows(), cwd }) + "\n"
       );
       return;
     }
@@ -60,7 +118,14 @@ exports.run = async () => {
     );
     await vscode.commands.executeCommand("workbench.action.terminal.focus");
     await pause(8500);
-    assert.deepEqual({ tabs: tabs(), rows: rows() }, baseline);
+    assert.deepEqual(tabs(), baseline.tabs);
+    assert.deepEqual(rows(), baseline.rows);
+    const tabText = await terminalTabText();
+    assert.ok(
+      tabText?.some((text) => text.includes(path.basename(baseline.cwd))),
+      "restored tab shows cwd before receiving input: " +
+        JSON.stringify(tabText)
+    );
     await vscode.commands.executeCommand("workbench.action.terminal.new");
     await pause(1000);
     assert.deepEqual(tabs().slice(0, 3), baseline.tabs);
@@ -71,7 +136,7 @@ exports.run = async () => {
     );
     fs.appendFileSync(
       result,
-      "PASS same terminal order, IDs and pane PIDs after reopening\n"
+      "PASS same terminal order, IDs, and pane PIDs and restored directory hint\n"
     );
   } catch (error) {
     fs.appendFileSync(result, error.stack + "\n");

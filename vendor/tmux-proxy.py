@@ -327,16 +327,32 @@ def main():
         refresh_editor_environment()
     except OSError as error:
         print(f"EverTerm could not refresh editor environment: {error}", file=sys.stderr)
+    pane_info = subprocess.check_output(
+        tmux_base_cmd() + [
+            "display-message", "-p", "-t", args.session + ":",
+            "#{pane_id}\n#{pane_current_path}",
+        ],
+        timeout=5,
+    )
+    pane, _, cwd = pane_info.rpartition(b"\n")[0].partition(b"\n")
+    if not re.fullmatch(rb"%[0-9]+", pane):
+        sys.exit("The tmux session no longer has a pane.")
+    target_pane = pane.decode("ascii")
+
+    # Capturing pane history strips shell integration metadata. Set the
+    # current directory immediately, even if the shell is still busy.
+    if cwd.startswith(b"/"):
+        escaped_cwd = re.sub(
+            rb"[\x00-\x1f\x7f;]",
+            lambda match: b"\\x%02x" % match[0][0],
+            cwd.replace(b"\\", b"\\\\"),
+        )
+        sys.stdout.buffer.write(b"\x1b]633;P;Cwd=" + escaped_cwd + b"\x07")
+        sys.stdout.buffer.flush()
+
     alternate = args.reattach and query_pane_state()["alternate_on"] == 1
     if alternate:
         replay_history()
-
-    target_pane = subprocess.check_output(
-        tmux_base_cmd() + ["display-message", "-p", "-t", args.session + ":", "#{pane_id}"],
-        text=True,
-    ).strip()
-    if not re.fullmatch(r"%[0-9]+", target_pane):
-        sys.exit("The tmux session no longer has a pane.")
 
     # Create a pty pair for tmux control mode.
     master_fd, slave_fd = pty.openpty()
