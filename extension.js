@@ -1,7 +1,9 @@
 "use strict";
 
 const vscode = require("vscode");
+const { execFile } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
+const { promisify } = require("node:util");
 const {
   access,
   mkdir,
@@ -23,6 +25,7 @@ const {
 
 const socket = "vscode-native-tmux-v1";
 const marker = "VSCODE_NATIVE_TMUX_SESSION";
+const execFileAsync = promisify(execFile);
 
 async function atomicWrite(path, content) {
   const temporary = path + "." + randomUUID();
@@ -439,6 +442,28 @@ async function activate(context) {
   let activeSessionWrite = Promise.resolve();
   let restoreInFlight;
   let startupRestore;
+  const windowOwner = randomUUID().replaceAll("-", "");
+  let lastHeartbeat = 0;
+  let heartbeatInFlight = false;
+  let leaseTimer;
+  const lease = async (action, names) => {
+    if (!names.length) return [];
+    await ensurePython();
+    const { stdout } = await execFileAsync(
+      bridgePython,
+      [
+        context.asAbsolutePath("vendor/owner-lease.py"),
+        lockDir,
+        windowOwner,
+        action,
+        JSON.stringify(names),
+        tmuxPath(),
+        socket,
+      ],
+      { timeout: 10000 }
+    );
+    return JSON.parse(stdout);
+  };
   const restore = (startup) => {
     if (restoreInFlight) return restoreInFlight;
     const opened = new Map();
@@ -467,6 +492,39 @@ async function activate(context) {
           if (current) sessions[index] = current;
           else sessions.splice(index, 1);
         }
+      }
+      // Only recover sessions whose previous window stopped acknowledging
+      // heartbeats. Sessions without a lease may belong to older clients.
+      if (Date.now() - lastHeartbeat < 10000) {
+        const candidates = sessions
+          .filter((session) => session.attached && !terminalFor(session))
+          .map((session) => session.name);
+        const recovered = await lease("recover", candidates);
+        if (recovered.length) {
+          // A detached control client can take a moment to release its claim.
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          const latest = new Map(
+            (await service.list()).map((session) => [session.name, session])
+          );
+          for (let index = sessions.length - 1; index >= 0; index--) {
+            const current = latest.get(sessions[index].name);
+            if (current) sessions[index] = current;
+            else sessions.splice(index, 1);
+          }
+        }
+      }
+      const detached = sessions
+        .filter((session) => !session.attached && !terminalFor(session))
+        .map((session) => session.name);
+      const adopted = new Set(await lease("adopt", detached));
+      for (let index = sessions.length - 1; index >= 0; index--) {
+        const session = sessions[index];
+        if (
+          !session.attached &&
+          !terminalFor(session) &&
+          !adopted.has(session.name)
+        )
+          sessions.splice(index, 1);
       }
       const first = sessions.find(
         (session) => !session.attached && !terminalFor(session)
@@ -535,6 +593,39 @@ async function activate(context) {
       restoreInFlight = undefined;
     });
     return restoreInFlight;
+  };
+  const heartbeat = async () => {
+    if (heartbeatInFlight) return;
+    heartbeatInFlight = true;
+    try {
+      // This command runs in the editor UI, so its acknowledgement stops
+      // when the remote extension host loses its editor connection.
+      await vscode.commands.executeCommand(
+        "setContext",
+        "everterm.connected",
+        true
+      );
+      lastHeartbeat = Date.now();
+      const [sessions, hostSessions] = await Promise.all([
+        service.list(),
+        service.list({ allWorkspaces: true }),
+      ]);
+      await lease(
+        "renew",
+        hostSessions
+          .filter((session) => terminalFor(session))
+          .map((session) => session.name)
+      );
+      if (
+        setting("autoRestore", true) &&
+        sessions.some((session) => !terminalFor(session))
+      )
+        void restore().catch(report);
+    } catch (error) {
+      console.warn("EverTerm could not renew session ownership", error);
+    } finally {
+      heartbeatInFlight = false;
+    }
   };
   const report = async (error) => {
     if (error.code !== "ENOENT" && error.code !== "EVERTERM_PYTHON") {
@@ -616,6 +707,16 @@ async function activate(context) {
       },
     },
   });
+  const openDetached = async (session) => {
+    const adopted = await lease("adopt", [session.name]);
+    if (!adopted.length) {
+      await vscode.window.showInformationMessage(
+        "This session is no longer available to attach."
+      );
+      return;
+    }
+    vscode.window.createTerminal(restoredOptions(session)).show();
+  };
   const moveHere = async (item) => {
     if (!item) return;
     const host = { allWorkspaces: true };
@@ -640,7 +741,8 @@ async function activate(context) {
         "Move Session Here"
       );
       if (answer !== "Move Session Here") return;
-      await service.detachClients(current.name);
+      const moved = await lease("move", [current.name]);
+      if (!moved.length) return;
       // Give the old bridge time to release its local attachment lock.
       for (let attempt = 0; attempt < 15; attempt++) {
         await new Promise((resolve) => setTimeout(resolve, 150));
@@ -657,7 +759,7 @@ async function activate(context) {
       );
       return;
     }
-    vscode.window.createTerminal(restoredOptions(current)).show();
+    await openDetached(current);
   };
   const manageHost = async () => {
     const sessions = await service.list({ allWorkspaces: true });
@@ -727,8 +829,7 @@ async function activate(context) {
       const current = (await service.list({ allWorkspaces: true })).find(
         (item) => item.name === session.name
       );
-      if (current?.attached === 0)
-        vscode.window.createTerminal(restoredOptions(current)).show();
+      if (current?.attached === 0) await openDetached(current);
       else
         await vscode.window.showInformationMessage(
           "This session is no longer available to attach."
@@ -1334,8 +1435,7 @@ async function activate(context) {
       }
       const terminal = terminalFor(session);
       if (terminal) terminal.show();
-      else if (!session.attached)
-        vscode.window.createTerminal(restoredOptions(session)).show();
+      else if (!session.attached) await openDetached(session);
       else
         await vscode.window.showInformationMessage(
           "This tmux session is attached elsewhere."
@@ -1419,6 +1519,10 @@ async function activate(context) {
 
   for (const terminal of vscode.window.terminals)
     void trackPid(terminal).then(refresh, refresh);
+
+  leaseTimer = setInterval(() => void heartbeat(), 5000);
+  context.subscriptions.push({ dispose: () => clearInterval(leaseTimer) });
+  void heartbeat();
 
   if (!autoDebugEnabled())
     void queueDebugProfileUpdate(restoreDebugProfile).catch(report);

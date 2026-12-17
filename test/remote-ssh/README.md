@@ -16,6 +16,6 @@ The local VS Code UI harness uses an actual Remote SSH window, an isolated Linux
 - Run with `debug-controls.cjs` as the test path to verify source breakpoints, Continue, Restart and Stop. Remove the fixture's `breakpoint.debug-start` marker before rerunning.
 - Read the fixture's `result` file for assertions. Stop the jobs and server on the disposable socket when done.
 
-Automatic restore covers detached sessions. Following abrupt transport loss, Remote SSH can retain the previous tmux client during its reconnect grace period. A new window can move that session after confirmation.
+Automatic restore covers detached sessions and, after the ownership lease expires, sessions whose editor stopped responding. Sessions created by older versions without ownership information can still be moved after confirmation. A responsive window retains its sessions.
 
 Use `graceful.cjs` in a fresh fixture workspace to test ordinary window closure separately. Run it twice with the same fixture. It records the attached pane and closes the first window normally, then asserts automatic restoration of the same pane PID on the next connection.

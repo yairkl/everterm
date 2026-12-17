@@ -23,7 +23,7 @@ EverTerm checks the tools after setup. User-local installs persist across extens
 
 - Reopen the same workspace to restore surviving sessions, their history, and live output. Tabs restore in session creation order and report the pane’s current working directory. Managed splits restore together when both sessions are available.
 - Open **Explorer → EverTerm Sessions** to see foreground processes and to focus, detach, rename, or terminate a session. A detached session keeps running. The terminal trash button ends an idle session and asks before ending one that may have work running.
-- If a dropped connection leaves a stale client attached, select **Move Session Here** and confirm. This detaches the old client while leaving its processes running.
+- If a dropped connection leaves a client attached, EverTerm can recover the session after the old editor stops responding for at least 30 seconds. Sessions owned by a responsive window stay there. For sessions without ownership information, use **Move Session Here** and confirm; the shell and its processes keep running.
 - Run **EverTerm: Manage Host Sessions** to find a session from another workspace, inspect its command and directory, or pin it. **Clean Up Detached Sessions** lets you select unpinned detached sessions and confirm termination.
 - The status bar shows the foreground process for the active EverTerm terminal. Click it to open EverTerm Sessions.
 - Run **EverTerm: Split Active Terminal** to open a separate session in the active shell’s current directory.
