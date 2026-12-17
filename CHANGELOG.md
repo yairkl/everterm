@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.11
+
+- Preserved soft wraps when restoring full-screen terminal applications.
+
 ## 0.7.10
 
 - Show the foreground process in EverTerm Sessions and in the status bar for the active managed terminal, including after reconnecting.

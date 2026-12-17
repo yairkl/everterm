@@ -11,6 +11,7 @@ import struct
 import subprocess
 import tempfile
 import termios
+import tty
 import time
 import uuid
 
@@ -86,5 +87,46 @@ def run():
     print("PASS: wrapped URL and hard breaks survive three widths; all 220 lines arrive once with the original shell PID")
 
 
+def check_alternate_screen_wrap():
+    url = b"https://example.test/" + b"alternate-screen-link/" * 5 + b"end"
+    # Emit a real terminal soft wrap in an alternate screen without having
+    # a full-screen editor manually position each continuation row.
+    command = (
+        r"printf '\033[?1049h%s%s%s\n%s\n%s' https://example.test/ "
+        + '"$(printf alternate-screen-link/%.0s {1..5})" end HARD-BREAK SCREEN-END; sleep 30'
+    )
+    tmux("-f", str(ROOT / "tmux.conf"), "new-session", "-d", "-s", "test",
+         "-x", "60", "-y", "10", "/bin/bash", "--norc", "--noprofile", "-c", command)
+    try:
+        for _ in range(100):
+            if b"SCREEN-END" in tmux("capture-pane", "-p", "-t", PANE):
+                break
+            time.sleep(0.02)
+        assert tmux("display-message", "-p", "-t", PANE, "#{alternate_on}").strip() == b"1"
+        with tempfile.TemporaryDirectory() as directory:
+            master, slave = pty.openpty()
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 10, 60, 0, 0))
+            tty.setraw(slave)
+            client = subprocess.Popen(
+                ["python3", str(ROOT / "vendor" / "tmux-proxy.py"),
+                 "test", "--socket", SOCKET, "--lock", str(Path(directory) / "lease"),
+                 "--reattach"],
+                stdin=slave, stdout=slave, stderr=slave,
+            )
+            os.close(slave)
+            try:
+                output = read_until(master, b"SCREEN-END")
+                alternate = output.split(b"\x1b[?1049h", 1)[1]
+                assert url + b"\r\nHARD-BREAK\r\nSCREEN-END" in alternate, alternate
+            finally:
+                client.terminate()
+                client.wait(timeout=5)
+                os.close(master)
+    finally:
+        tmux("kill-session", "-t", "=test")
+
+
 if __name__ == "__main__":
+    check_alternate_screen_wrap()
+    print("PASS: full-screen reconnect preserves soft wraps and real newlines")
     run()

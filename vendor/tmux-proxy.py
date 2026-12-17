@@ -172,13 +172,16 @@ def replay_history():
 
             # Now enter alt screen and draw the fullscreen app's content.
             vis_cmd = tmux_base_cmd() + [
-                "capture-pane", "-e", "-p", "-t", args.session + ":"
+                "capture-pane", "-e", "-J", "-p", "-t", args.session + ":"
             ]
             vis = subprocess.run(vis_cmd, capture_output=True, text=True, timeout=5)
             sys.stdout.buffer.write(b"\x1b[?1049h")  # enter alt screen
             sys.stdout.buffer.write(b"\x1b[H\x1b[J")  # home + clear
             if vis.returncode == 0 and vis.stdout:
-                text = vis.stdout.replace("\n", "\r\n")
+                # tmux terminates each captured logical line with LF. Drop
+                # the final delimiter so the bottom row does not scroll.
+                text = vis.stdout[:-1] if vis.stdout.endswith("\n") else vis.stdout
+                text = text.replace("\n", "\r\n")
                 sys.stdout.buffer.write(text.encode("utf-8", errors="replace"))
             sys.stdout.buffer.write(b"\x1b[0m")
 
