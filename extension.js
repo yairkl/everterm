@@ -4,6 +4,7 @@ const vscode = require("vscode");
 const { execFile } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
 const { promisify } = require("node:util");
+const { existsSync } = require("node:fs");
 const {
   access,
   mkdir,
@@ -16,6 +17,7 @@ const {
 const { homedir, hostname } = require("node:os");
 const { basename, join } = require("node:path");
 const { sessionService, workspacePrefix } = require("./sessions");
+const { registerMcp } = require("./mcp/registration");
 const { available, installCommand, resolvePython } = require("./runtime");
 const {
   installedTool,
@@ -113,6 +115,35 @@ async function activate(context) {
   ) {
     throw new Error("EverTerm requires a private session lock directory.");
   }
+  const mcpRegistration = registerMcp(
+    vscode,
+    () => {
+      const bundled = context.asAbsolutePath("dist/everterm-mcp.js");
+      return {
+        command: process.execPath,
+        args: [
+          existsSync(bundled)
+            ? bundled
+            : context.asAbsolutePath("mcp/server.js"),
+          workspace.toString(),
+          workspace.fsPath,
+          vscode.workspace.workspaceFile
+            ? ""
+            : (folders?.[0]?.uri.fsPath ?? ""),
+          tmuxPath(),
+          pythonPath(),
+          context.extensionPath,
+          lockDir,
+          socket,
+          folders?.[0]?.uri.fsPath ?? homedir(),
+        ],
+        env: { ELECTRON_RUN_AS_NODE: "1" },
+        version: context.extension.packageJSON.version,
+      };
+    },
+    "everterm-" + randomUUID().replaceAll("-", "")
+  );
+  if (mcpRegistration) context.subscriptions.push(mcpRegistration);
 
   const stableLauncher = join(lockDir, "automation-launcher.py");
   await atomicWrite(

@@ -32,6 +32,16 @@ New terminals inherit the environment VS Code resolves for that terminal, includ
 
 Sessions live on the host. Restarting tmux or the host ends the running processes. History comes from tmux’s retained output and is also subject to the editor’s scrollback limit.
 
+## Use EverTerm with AI agents
+
+EverTerm registers an MCP server with supported versions of VS Code and Grok Build's IDE. Enable **EverTerm** in your agent's MCP tools to list and inspect sessions in the current workspace, read recent output, create or rename sessions, run commands, interrupt foreground processes, and terminate detached sessions. Python 3 and tmux must be available on the workspace host. Agent-created sessions use the extension host's environment and start in the first workspace folder. In VS Code, the server runs on the workspace host, including Remote SSH windows. In Grok Build, reload the window after installing dependencies or changing EverTerm's executable paths so the MCP registration picks them up. Remote SSH support for Grok Build's MCP integration has not been verified.
+
+Commands create a separate session by default. To use an existing session, specify its ID; EverTerm refuses to send a command unless the shell appears idle. Stop a running foreground process explicitly before submitting another command. The stop tool sends SIGTERM by default and can send SIGINT or SIGKILL when requested; SIGKILL forcibly stops the foreground process group. Foreground process detection depends on host `ps` support; if it cannot identify the process group, the server refuses to signal it.
+
+An attached session can be used, but a person typing at the same time, or text already typed at its prompt, can interfere with a submitted command. The idle check is an estimate and cannot distinguish every shell builtin waiting for input from a prompt. Use a separate session to avoid these collisions. Command submission is asynchronous: read the session output to check progress, and do not assume an exit status. Terminal output can contain sensitive information and is sent to the AI client when requested.
+
+Command execution, process interruption, and session termination are marked as destructive MCP tools. Approvals are controlled by the AI client and its settings; these tool annotations do not guarantee a confirmation prompt.
+
 ## Debug Python in EverTerm
 
 EverTerm sets up its debug terminal on the first **F5** launch of a Python debug configuration that uses the integrated terminal. Python 3 and tmux must be available on the workspace host. In your debugpy launch configuration, use:

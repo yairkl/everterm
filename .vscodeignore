@@ -17,4 +17,3 @@ RELEASING.md
 .prettierrc
 node_modules/**
 package-lock.json
-dist/**
